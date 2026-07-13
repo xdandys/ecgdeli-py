@@ -1,0 +1,505 @@
+# ECGdeli → Python: Staged Porting Plan
+
+**Status:** approved, not yet started
+**Target:** `ecgdeli-py` — a faithful, numerically validated Python port of [ECGdeli](https://github.com/KIT-IBT/ECGdeli) (KIT-IBT), MATLAB ECG delineation toolbox.
+**Source of truth:** `porting/original/` (git submodule), ~4,800 LOC of MATLAB across 26 files.
+
+---
+
+## 1. Decisions (locked)
+
+| # | Decision | Rationale |
+|---|---|---|
+| **D1** | **Bug-for-bug fidelity by default; fixes behind an opt-in flag.** | The MATLAB source contains ~26 real defects (see §10). Replicating them exactly means *every stage has an objective pass/fail gate* — a MATLAB golden. Fixes live behind `strict_matlab=False` and are individually documented. Without this we lose the numerical target and validation degenerates into eyeballing plots. |
+| **D2** | **Scope = everything runnable.** | Full `Filtering/` + `ECG_Processing/`. The two genuinely broken functions (`Sync_Channels`, `Create_Template`) are ported last, with their brokenness documented and reproduced. |
+| **D3** | **Faithful core + Pythonic facade.** | `ecgdeli/_matlab/` mirrors the MATLAB 1:1 (diffable against source, golden-testable). `ecgdeli/` exposes a clean API: `annotate()`, an `FPT` dataclass, snake_case. |
+| **D4** | **0-based indices at the API; 1-based internally. The conversion is *not* a `−1` shift.** | Python users expect `signal[fpt.r_peak]` to work — a 1-based API forces a `−1` into every call site, and eventually someone forgets, producing a silent one-sample error in clinical code. It also aligns with `wfdb`, which hands us the QTDB/LUDB expert annotations **0-based** (§6.5) — a 1-based API would mean inserting a `±1` into precisely the code whose job is to detect off-by-one errors. **But `0` is ECGdeli's "not detected" sentinel, and it only works because 1-based indexing makes 0 an impossible index — the naive shift destroys that.** See §4.1. |
+
+---
+
+## 2. What we already proved (empirical, this machine)
+
+Before planning, the riskiest numerical assumptions were tested against the local MATLAB (**R2026a trial**) using the bundled PTB signal (`s0273lre_signal.mat`, 115200 × 12 @ 1000 Hz). **These are measured results, not estimates.**
+
+| Question | Result | Consequence |
+|---|---|---|
+| Can Python reproduce `Isoline_Correction`? | **max\|Δ\| = 2.2e-16** | ✅ Exact. Requires a hand-rolled `matlab_hist` (right-closed bins; `np.histogram` is left-closed). |
+| Can Python reproduce the full `ECG_High_Low_Filter` cascade (butter→zp2sos→per-section filtfilt→isoline, ×2)? | **max\|Δ\| = 8.9e-13** on the real 12-lead record (signal RMS 0.139) | ✅ The filtering foundation is bit-close. `scipy.signal.zpk2sos` produces the **identical section ordering and coefficients** as MATLAB `zp2sos` for every filter ECGdeli uses. `filtfilt` needs `padtype='odd', padlen=3*(max(len(b),len(a))-1)`. |
+| Can `pywt` reproduce MATLAB's bidirectional Haar SWT detail `Dx` (the heart of QRS detection)? | **max\|Δ\| = 6.2e-15** | ✅ Exact. Recipe: `pywt.swt(x, wav, level=L, trim_approx=False, norm=False)`, which returns **coarsest-first** — MATLAB's `swd(k,:)` is `coeffs[L-k][1]`. |
+| `decimate(x, 1)` — does MATLAB filter? | **MATLAB: exact passthrough (Δ = 0). scipy: filters (Δ = 1.1e-2).** | ⚠️ **Landmine.** `QRS_Detection` computes `r = floor(fs/400)`, so **every 500 Hz record hits `r == 1`**. `scipy.signal.decimate(x,1)` corrupts the signal. Must special-case `r == 1 → return x`. |
+| `round` | MATLAB `round(2.5)=3`; `np.round(2.5)=2.0` | ⚠️ Half-**away-from-zero** vs banker's. Used ~60× for sample windows, and `.5` occurs *constantly* (e.g. `round((Bound_A+Bound_B)/2)`, `round(median(...))` over an even count). |
+| `quantile` | MATLAB = **Hazen** (`quantile(1:4,0.25) = 1.5`); numpy default gives `1.75` | ⚠️ Use `np.quantile(..., method='hazen')` — matches exactly, including end-clamping. Used ~30× as a threshold. Also **omits NaN** → use `nanquantile`. |
+| Is the Image Processing Toolbox available? (`fspecial`, `padarray` — needed by `P_Detection`, `Notch_Filter`, `Get_P_Morphology`) | **Yes — installed.** And the intended Python `fspecial('gaussian')` formula was checked against real IPT: **Δ = 0.000e+00, bit-exact.** | ✅ No shims needed; goldens for all three are directly obtainable, and the Python reimplementation is already validated against ground truth. |
+
+**Verified toolboxes present:** Signal, Statistics & ML, Wavelet, Curve Fitting, DSP System, **Image Processing**, Optimization, Symbolic. Every toolbox ECGdeli depends on is available.
+
+**Bottom line: the port is achievable at ~1e-12 signal fidelity and exact integer-index fidelity.** No blocking unknowns remain.
+
+### Randomness
+
+Grep-verified across all 26 `.m` files: **exactly one** stochastic call — `Create_Template.m:136` `randn(...)`, on an early-return warning path, in a function nothing else calls. **No `kmeans`, no `rng`, no `rand` anywhere on any live path.** The entire delineation pipeline is deterministic, so golden-file validation is fully sound.
+
+---
+
+## 3. Architecture
+
+```
+ecgdeli-py/
+├── pyproject.toml              # uv-managed, hatchling backend, src layout
+├── uv.lock                     # committed
+├── src/ecgdeli/
+│   ├── __init__.py             #  ← Pythonic facade (D3)
+│   ├── api.py                  #  annotate(), filter_ecg()  — 0-based (D4)
+│   ├── fpt.py                  #  ★ FPT dataclass + THE 1-based <-> 0-based adapter (§4.1)
+│   ├── compat.py               #  ★ MATLAB-semantics layer (see Stage 1)
+│   ├── _matlab/                #  1:1 transliteration — 1-based, sentinels intact, never leaks
+│   │   ├── filtering/          #    Isoline_Correction, ECG_*_Filter, Notch, Baseline
+│   │   └── processing/         #    QRS/T/P detection, sync, blanking, features
+│   └── py.typed
+├── tests/
+│   ├── goldens/                #  Tier 1: committed .npz, <1 MiB (§6.3)
+│   │   └── full/               #  Tier 2: gitignored, generated locally
+│   ├── ATTRIBUTION.md          #  per-snippet source + citation (ODC-BY / CC-BY)
+│   └── test_*.py
+├── data/                       #  gitignored — Tier 2 corpus from PhysioNet
+├── tools/
+│   ├── corpus.toml             #  pinned record IDs + SHA-256 per file
+│   ├── fetch_corpus.py         #  wfdb downloader (dev dep only)
+│   ├── make_snippets.py        #  cuts the Tier-1 <1 MiB snippets
+│   └── matlab/
+│       ├── gen_goldens.m       #  dumps every checkpoint to .mat
+│       └── mat2npz.py
+└── porting/
+    ├── PORTING-PLAN.md         #  this file
+    ├── PARITY.md               #  bug register + deviation log (living)
+    └── original/               #  MATLAB submodule
+```
+
+**Dependencies (deliberately minimal):** `numpy`, `scipy`, `pywavelets`. **No scikit-learn** — `P_Detection`'s `pca(...,'NumComponents',1)` + `mahal(score,score)` reduces in closed form to `(s - mean(s))² / var(s, ddof=1)` (verified), and the 1-component score is a plain SVD.
+
+**Tooling:** `uv` (project + lock + venv), `ruff` (lint + format), `mypy --strict`, `pytest` + `pytest-cov`, `pre-commit`, GitHub Actions CI (3.11/3.12/3.13). `wfdb` is a **dev dependency only** — used to fetch the corpus, never imported by `ecgdeli` itself.
+
+---
+
+## 4. Fidelity policy (D1) in practice
+
+Every ported function takes an implicit module-level mode:
+
+```python
+ecgdeli.set_fidelity("matlab")   # default: bit-compatible, bugs replicated
+ecgdeli.set_fidelity("fixed")    # opt-in: documented fixes applied
+```
+
+Rules:
+- Replicated bugs get a `# PARITY(Bxx):` comment naming the register entry, and are **never silently corrected**.
+- Each fix is a separate, individually-testable branch guarded by the flag, with a test asserting *both* behaviours.
+- `porting/PARITY.md` is the living register: bug ID, MATLAB `file:line`, symptom, replication note, fix status.
+
+**Tolerances:**
+- Integer sample indices (all FPT columns): **exact equality**.
+- Float signals / intermediates: `rtol=1e-9, atol=1e-12`.
+- Any stage that cannot hit these documents why, in `PARITY.md`, before moving on.
+
+### 4.1 Indexing and the FPT sentinels (D4)
+
+**The FPT is not an array of indices.** Every cell carries one of *three* states, all three confirmed in the source:
+
+| State | Meaning | Evidence |
+|---|---|---|
+| positive number | a valid **1-based** sample index | — |
+| **`0`** | **not detected / stage not run** | `Check_Position_ECG_Waves.m:51` tests `sum(FPT,1)>0`; `ExtractAmplitudeFeaturesFromFPT.m:50` clamps `<=0 → 1`; `ExtractIntervalFeaturesFromFPT.m:63` maps `<5 → NaN` |
+| **`NaN`** | **detection failed for this beat** | `T_Detection.m:393-394` initialises `TON_vector`/`TOFF_vector` to `nan(...)` and writes them straight into columns 10 and 12 at `:518-520` — beats whose refinement window overran carry NaN |
+
+`0` works as a sentinel in MATLAB **precisely because 1-based indexing makes 0 an impossible index.** Subtracting one destroys that property:
+
+```
+sample 1        →   0     ✅
+"not detected"  →  -1     ☠️
+```
+
+…and `-1` is a perfectly valid NumPy index. So `signal[fpt.p_peak]` on an undetected P wave would **silently return the last sample of the recording** instead of raising — a loud failure converted into a plausible-looking number. This is not an edge case: run `annotate(..., "QRS")` and columns 1–3 and 9–13 are *all* zero.
+
+**Therefore:**
+
+1. **Internal (`_matlab/`) stays 1-based `float64` N×13, with the `0` and `NaN` sentinels intact.** Non-negotiable — it is what every golden compares against. If 0-based leaks inward, the parity gate is gone.
+2. **The conversion lives in exactly one adapter** (`fpt.py`), with round-trip property tests (`to_matlab(to_python(x)) == x`, including sentinel cells). One place to get right; one place to look when it's wrong.
+3. **The facade is 0-based, and missing values are represented so they cannot be used as an index.** `FPT` exposes `int64` position arrays plus an explicit validity mask; the accessors people actually reach for — `fpt.amplitudes(signal)`, `fpt.intervals(fs)` — index safely inside and propagate `NaN` for missing beats. A bare `-1` is never handed out.
+4. **`fpt.to_matlab()` is retained**, returning the raw 1-based N×13, for anyone cross-checking against the original toolbox or a published FPT. It is free and it is the escape hatch.
+
+**Blast radius:** narrower than it looks. All interval/duration features are **shift-invariant** (differences cancel), so §7 Stage 10's feature arrays are unaffected. Only *absolute positions* move — exactly the boundary the adapter owns.
+
+---
+
+## 5. Golden-file strategy
+
+**Generation.** `tools/matlab/gen_goldens.m` runs the MATLAB pipeline and dumps **every checkpoint** (not just final outputs) to `.mat -v7`. `mat2npz.py` converts to compressed `.npz`.
+
+**Checkpoints to dump** (these are the debugging seams — they let a failing stage be bisected in minutes rather than hours):
+
+- *Filtering:* `offset` per lead, signal after HP, after LP, after baseline removal, after notch.
+- *QRS:* decimated signal, `Dx` (post-`std`, post-clip), `Bound_A/Bound_B` per `(j,H)`, `R_Cell{1..3}`, `R_Synced`, final FPT.
+- *T:* `intervalSigmoid`, filtered signal, `Dx` (all levels), `TPOS_vector`, `isoPosition`, `T_type`, `MP`/`SP`, `TPEAK_vector`, `TON/TOFF_vector`.
+- *P:* `replaced_signal`, `ant`, `sum_sig`, `all_wt_max` per beat, `segments_pos`, `meansegments_pos`, `thresh_plus/minus`.
+
+**Test corpus.** See §6 — real ECG data from PhysioNet, plus synthetic edge cases.
+
+**Size management.** Full-record goldens are ~11 MB *per array* — far too large for git. The two-tier scheme in §6.3 keeps the committed footprint under 1 MiB while the real confidence comes from a large, gitignored, locally-generated Tier 2.
+
+---
+
+## 6. Test corpus: real-world ECG data
+
+The bundled PTB record alone is nowhere near enough — it is one patient, one sample rate, one morphology. The corpus has to do **three distinct jobs**, and conflating them is how test suites end up green and wrong:
+
+1. **Parity** — is Python bit-identical to MATLAB? Any signal serves; the MATLAB golden is the reference. Diversity here buys *branch* coverage, not correctness.
+2. **Clinical correctness** — does the delineation actually match what a cardiologist marks? This needs expert-annotated databases, and it is the only thing that can tell us whether the `fixed` mode is genuinely better or merely different (§6.5).
+3. **Branch coverage** — deliberately exercise every arm of ECGdeli's decision cascades (§6.2).
+
+### 6.1 Databases
+
+All eight are **open-access** on PhysioNet (ODC-BY 1.0 / CC-BY 4.0 — no credentialing, attribution required, redistribution permitted). **Every one below was verified downloadable** via `wfdb.rdrecord(rec, pn_dir=...)` while writing this plan.
+
+| Database | `pn_dir` | Content | fs | Why it's in the corpus |
+|---|---|---|---|---|
+| **PTB Diagnostic** | `ptbdb/patientNNN` | 549 rec, 15-lead (12 + Frank) | **1000 Hz** | Source of ECGdeli's own example. Exercises `decimate` at `r = 2`. |
+| **PTB-XL** ★ | `ptb-xl/1.0.3/records500/…` | 21,799 rec × 10 s, 12-lead, **diagnostic labels** (NORM / MI / STTC / CD / HYP) | **500 Hz** | The **`decimate(r=1)` landmine** rate, and the best diversity source by a wide margin — the labels let us *select* records that hit a specific ECGdeli branch instead of hoping to stumble into it. |
+| **LUDB** ★ | `ludb/1.0.1/data` | 200 rec × 10 s, 12-lead, **full P/QRS/T delineation by cardiologists, annotated per lead** | **500 Hz** | Delineation ground truth on **12-lead**. ~15 MB entire. |
+| **QT Database** ★ | `qtdb` | 105 rec, 2-lead, **manual expert P/QRS/T boundary annotations** | **250 Hz** | The classic delineation benchmark. Also a different wavelet level (`x = 3`). |
+| **MIT-BIH Arrhythmia** | `mitdb` | 48 rec × 30 min, 2-lead, beat labels | **360 Hz** | Arrhythmia: PVCs, bigeminy, pauses. No decimation (360 < 400) — a distinct code path. |
+| **INCART** | `incartdb` | 75 rec × 30 min, 12-lead | **257 Hz** | A deliberately *awkward* rate: odd-`fs` window arithmetic is exactly where `mround` bugs hide. |
+| **European ST-T** | `edb` | 90 rec × 2 h, 2-lead | **250 Hz** | ST shifts and **T-wave morphology change** → the `T_type` polarity vote and the biphasic-T cascade. |
+| **MIT-BIH Noise Stress** | `nstdb` | records + calibrated noise (EM / MA / BW) | 360 Hz | Filtering robustness and baseline wander. |
+
+Between them these cover **250, 257, 360, 500 and 1000 Hz natively** — every wavelet-level branch and both `decimate` paths, without relying on resampling.
+
+### 6.2 Morphology → branch coverage matrix
+
+The point of the corpus is to hit branches. This maps each one to data that actually triggers it:
+
+| ECGdeli branch | Trigger morphology | Where to get it |
+|---|---|---|
+| `R_type = -1` (negative QRS) | dominant negative deflection | **aVR in every 12-lead record** — free; also V1 |
+| Biphasic QRS (`biph_crit = 2/5`) | R/S transition zone | V2–V3 in most 12-lead records |
+| "M"/"W" QRS (`w_crit = 9/10`) | RSR′, notched QRS | **PTB-XL `CD`** (bundle branch block) |
+| `T_type < 0` (negative T) | inverted T | aVR (free); **PTB-XL `MI` / `STTC`** |
+| Biphasic-T branch (the `lvl-1` corroboration test) | biphasic T | **EDB**; PTB-XL `STTC` |
+| P_Detection degenerate (absent/flat P) | atrial fibrillation | **PTB-XL AFIB**; MITDB 201, 202, 203, 219, 221 |
+| `Check_Small_RR`; Poincaré normal-beat rejection | PVCs, bigeminy | **MITDB** 106, 119, 200, 203, 208, 233 |
+| "Isolated beat" T window (`RR ≥ 1.9 × min RR`) | long pauses, AV block | MITDB 231, 232; PTB-XL `CD` |
+| `Check_R_Peaks_Multi` (FPT-supplied path) | — | any record, called with a precomputed FPT |
+| Filtering `Gauss` / `Smooth` branches | — | any record (a parameter, not a morphology) |
+| Baseline wander, EM/MA noise | — | **NSTDB** |
+| **B15**: `Dx(...,5)` crash below 224 Hz | — | any record resampled to 200 Hz |
+| **B7**: `rms_Dx_base` undefined for signals < 4 s | — | synthetic |
+| `all(abs(signal) < eps)` early return | flat lead | synthetic, plus real dead leads |
+| Single-beat / two-beat FPT (**B3**, **B7** guards) | — | synthetic |
+
+**Coverage gate (Stage 10):** ≥90% *branch* coverage on `src/ecgdeli/_matlab/processing/`. Anything uncovered must be either (a) documented in `PARITY.md` as genuinely unreachable MATLAB dead code — several are, e.g. **B14**, **B24** — or (b) given a record or synthetic case here. "Uncovered and unexplained" is not an acceptable end state.
+
+### 6.3 Repo footprint — the 1 MiB rule
+
+Two tiers, with a hard split.
+
+**Tier 1 — committed. Hard budget: 1 MiB.** Runs in CI on every push.
+
+- ~10–12 curated **5-second snippets**, stored as **int16 raw ADC + gain/offset** — WFDB's native representation, so it is lossless *and* 4× smaller than float64. A 5 s × 12-lead @ 500 Hz snippet is 60 KB raw, ≈35 KB `savez_compressed`.
+- Their **FPT goldens** — integer N×13 tables; a 5 s snippet holds ~7 beats, so ~1 KB each. Negligible.
+- **Single-lead** intermediate-signal goldens (`Dx`, filtered signals, `TPOS`, `isoPosition`, …). A 5 s single-lead float64 checkpoint is 20 KB; it is the *12-lead* intermediates that blow the budget, so committed intermediates are single-lead only.
+- Compat-layer goldens (scalars, tiny arrays).
+
+Estimate: ~400 KB of snippets + ~300 KB of goldens ≈ **700 KB**. `make check-size` fails CI above 1 MiB.
+
+**Tier 2 — local / nightly. Gitignored. Tens of MB to a few GB.** Full records, all leads, all sample rates, every intermediate checkpoint, all eight databases. Fetched by `make corpus`, generated by `make goldens-full`, exercised by `pytest -m slow`.
+
+**Tier 2 is where the real confidence lives. Tier 1 is a fast regression net, not the validation.** Do not mistake a green CI badge for a validated port.
+
+`data/` and `tests/goldens/full/` are gitignored. `tools/corpus.toml` pins the database, record IDs and a SHA-256 per file, so Tier 2 is reproducible and tamper-evident rather than "whatever PhysioNet served that day."
+
+### 6.4 Tooling
+
+- `tools/fetch_corpus.py` — downloads per `corpus.toml` using `wfdb` (a **dev dependency only** — never a runtime dep of `ecgdeli`).
+- `tools/make_snippets.py` — cuts the Tier-1 snippets and writes provenance alongside each (source DB, record, sample range, license, citation).
+- `tools/matlab/gen_goldens.m` — takes a corpus manifest, runs every ECGdeli entry point across it, dumps all checkpoints from §5.
+- `tests/ATTRIBUTION.md` — per-snippet source and citation, satisfying ODC-BY / CC-BY.
+
+### 6.5 Clinical validation — and why it is the payoff for D1
+
+Parity testing proves we match MATLAB. It says nothing about whether MATLAB is *right*. So on the expert-annotated databases (**QTDB**, **LUDB**) Stage 10 additionally reports the standard delineation metrics:
+
+- **Sensitivity and PPV** for R-peak detection;
+- **mean ± SD boundary error (ms)** for P on/off, QRS on/off, T peak/off, against the CSE/IEC tolerance limits.
+
+These are computed **twice: once in `strict_matlab` mode, once in `fixed` mode.**
+
+That comparison is what turns the 26-entry bug register from a curiosity into a result. If correcting **B11** (the systematic T-wave off-by-one) or **B9** (the discarded normal-beat selection) measurably reduces boundary error against cardiologist annotations, then the `fixed` mode has evidence behind it rather than an argument. And if a "fix" makes the metrics *worse*, that is worth knowing too — it means the MATLAB behaviour was load-bearing and the register entry should be downgraded from "bug" to "surprising but intentional."
+
+---
+
+## 7. The stages
+
+Each stage is scoped to fit comfortably in **one Claude session**, and ends with a hard, mechanical gate. A stage is not done until its gate is green.
+
+Read this column first: **"Gate"** is what makes the stage objectively finished.
+
+---
+
+### Stage 0 — Project skeleton & MATLAB golden harness
+*No porting. Build the rig.*
+
+**Deliverables**
+- `uv init`; `pyproject.toml` (src layout, hatchling, `requires-python = ">=3.11"`), `uv.lock` committed.
+- Deps: `numpy`, `scipy`, `pywavelets`. Dev: `pytest`, `pytest-cov`, `ruff`, `mypy`, `pre-commit`.
+- `ruff` config (lint + format, `select = ["E","F","I","N","UP","B","SIM","NPY","RUF"]`), `mypy --strict` clean on an empty package.
+- `.pre-commit-config.yaml`; GitHub Actions CI (lint + type + test, matrix 3.11–3.13).
+- **Corpus (§6):** `tools/corpus.toml` (pinned records + SHA-256), `fetch_corpus.py`, `make_snippets.py`, `tests/ATTRIBUTION.md`. `Makefile`: `make corpus`, `make snippets`, `make check-size`.
+- `tools/matlab/gen_goldens.m` + `mat2npz.py`; `Makefile`: `make goldens` (Tier 1) and `make goldens-full` (Tier 2).
+- `tests/conftest.py` with a `golden(name)` fixture, a `slow` marker for Tier 2, and the shared tolerance constants.
+- `porting/PARITY.md` seeded with the bug register from §10.
+
+**Gate:** `uv run pytest` passes (one smoke test), `ruff check`, `mypy --strict`; `make corpus` pulls all eight databases; `make snippets` produces a Tier-1 set under 1 MiB; `make goldens` produces at least the filtering `.npz` set from the real MATLAB.
+
+---
+
+### Stage 1 — `compat.py`: the MATLAB semantics layer ★
+*The single most important stage. Everything downstream is built on it.*
+
+Every function below is a place where the naive NumPy translation is **silently wrong**. Implement each, and golden-test each in isolation against MATLAB.
+
+| Function | Replicates | Trap |
+|---|---|---|
+| `mround` | `round` | half-away-from-zero, **not** banker's |
+| `mquantile` | `quantile` | Hazen; NaN-omitting |
+| `mstd` | `std` | `ddof=1` |
+| `mfiltfilt` | `filtfilt` | `padlen = 3*(max(len(b),len(a))-1)`, `padtype='odd'` |
+| `mhist` | legacy `hist(v,n)` | **right-closed** bins `(a,b]` |
+| `mconv_same` | `conv(x,h,'same')` | offset `len(h)//2`, **not** numpy's `(len(h)-1)//2` — differs whenever `len(h)` is even, which happens at fs=500 |
+| `mfindpeaks` | `findpeaks` | MATLAB returns the **first** index of a plateau; scipy returns the middle |
+| `mdecimate` | `decimate` | **`r == 1` must be a passthrough** |
+| `wextend_sp0` | `wextend(1,'sp0',…)` | edge replication → `np.pad(mode='edge')` |
+| `mswt` | `swt` | coarsest-first ordering; `norm=False` |
+| `fspecial_gaussian` | IPT `fspecial` | must include MATLAB's `eps`-truncation step. **Formula already verified bit-exact against real IPT** (§2) |
+| `argsort_stable` | `sort` | MATLAB sort is stable; `np.argsort` default is not |
+| `msortrows`, `dsearchn` | — | key order / tie-breaking |
+
+**Gate:** every helper has a golden test dumped from MATLAB, all exact or ≤1e-15. **After this stage, calling a raw NumPy default (`np.round`, `np.quantile`, `np.std`) anywhere in `src/` is a lint error** — add a `ruff` custom rule or a grep test to enforce it. Add a second such guard for D4: **`_matlab/` may not import `fpt.py`**, so the 0-based facade can never leak into the parity-tested core.
+
+---
+
+### Stage 2 — `filtering/`
+`Isoline_Correction`, `ECG_High_Filter`, `ECG_Low_Filter`, `ECG_High_Low_Filter`, `ECG_Baseline_Removal`, `Notch_Filter`.
+
+All three filter branches (`Butterworth` / `Gauss` / `Smooth`) — only `'B'` is on the hot path, but D2 says port everything. `smooth` is Curve Fitting Toolbox (moving average, hand-roll). `ECG_Baseline_Removal` uses `pchip` → `scipy.interpolate.PchipInterpolator`. `Notch_Filter` is FFT-domain and uses `fspecial`.
+
+**Already de-risked:** the Butterworth path is proven to 8.9e-13 and `Isoline_Correction` to 2.2e-16 (§2).
+
+**Gate:** all six functions match goldens on the 12-lead record at `rtol=1e-9`, for the Butterworth, Gauss and Smooth branches, at fs ∈ {250, 360, 500, 1000}.
+
+---
+
+### Stage 3 — FPT model + the indexing adapter + pure helpers ★
+`fpt.py`, plus `Check_Position_ECG_Waves`, `Check_Small_RR`, `l_operator`, `Sync_R_Peaks`.
+
+**`fpt.py` is the load-bearing piece — build it here, deliberately, before anything depends on it (D4 / §4.1):**
+- The raw N×13 layout: columns 1–13 = P on/peak/off, QRS on, Q, **R**, S, QRS off, J, T on/peak/off, class.
+- The **single** 1-based ↔ 0-based adapter, correctly handling all *three* cell states (valid index / `0` = not detected / `NaN` = detection failed). **A `−1` shift is a bug, not an implementation** — it turns "not detected" into `-1`, which NumPy happily reads as *the last sample*.
+- The `FPT` dataclass: 0-based `int64` positions + an explicit validity mask; safe accessors `amplitudes(signal)` and `intervals(fs)`; `to_matlab()` escape hatch returning the raw 1-based table.
+
+The helpers are pure array logic with no toolbox calls — a cheap warm-up that exercises the adapter before the hard stages land on it.
+
+⚠️ `Sync_R_Peaks` has **no `isempty(M)` guard** (unlike its two siblings) and throws when no beat is accepted — replicate (**B3**).
+
+**Gate:**
+- Round-trip property tests: `to_matlab(to_python(x)) == x` for randomised tables **including sentinel cells** — this is the test that catches the `−1` bug.
+- A regression test asserting that indexing a signal with an *undetected* fiducial point **raises or yields NaN — never silently returns the last sample.**
+- An `annotate(..., "QRS")` case, where columns 1–3 and 9–13 are all-zero, round-trips with every one of those cells still reported as missing.
+- Golden tests for the four helpers on synthetic FPTs plus the real record.
+
+---
+
+### Stage 4 — `QRS_Detection` + `Check_R_Peaks_Multi` ★
+The first big one. Full algorithm in §8.
+
+The two functions share ~90% of the Q/R/S selection logic (`QRS_Detection.m:295-448` ≈ `Check_R_Peaks_Multi.m`). **Factor the shared selection loop into one function parameterized by `(WB, donoff)`** — they genuinely differ there (25 ms vs 20 ms; `round(0.05*fs)` vs `ceil(50e-3*fs)`). This is the single biggest code-quality win in the port.
+
+Watch for: **B4** (`QRS_region` built from the *untrimmed* `R_Synced`, then indexed with trimmed row numbers), **B7** (`rms_Dx_base` never preallocated → signals < 4 s throw "Undefined variable"), **B9** (`cell(3)` builds a 3×3 cell array, works only by accident).
+
+**Gate:** R-peak sample indices **exactly** equal MATLAB's on all 12 leads at fs ∈ {250, 360, 500, 1000}. (Reference: MATLAB finds **197 beats** on lead 1 of the example record; first R peaks `[457, 1039, 1621, 2199, 2773, 3346, 3915, 4482]`.) Bisect using the `Dx` / `Bound_A,B` / `R_Cell` checkpoints.
+
+---
+
+### Stage 5 — `Sync_Beats` + `Sync_Channels` + QRS-only end-to-end
+`Sync_Beats` (the one actually used) and `Sync_Channels`.
+
+⚠️ **`Sync_Channels` cannot run at all** — it calls `Sync_Class`, **which does not exist anywhere in the repo** (**B1**). Nothing calls `Sync_Channels`. Port the reachable body, mark it clearly, and document that it is unvalidatable. It also has a second bug (**B2**): it sorts by column 3 (P-offset) instead of column 6 (R), and never applies the sort permutation to one of its two outputs, so they come back mutually misaligned.
+
+Then wire `Annotate_ECG_Multi` for the QRS-only path (`process_flag='QRS'`) end-to-end.
+
+**Gate:** `FPT_MultiChannel` and every `FPT_Cell{i}` exactly match MATLAB for `'QRS'` on the 12-lead record.
+
+---
+
+### Stage 6 — Signal blanking: `Remove_PQRS`, `Remove_QRST`, `Remove_QRS_single`
+Sigmoid-based wave blanking. Pure array arithmetic — easy, and high-value because T and P detection both depend on it.
+
+⚠️ The three functions have **divergent** internals that must not be unified: `Remove_PQRS` does its own baseline removal; in `Remove_QRS_single` that same block is **commented out**; `Remove_QRST` does no filtering at all. **B7**: `Remove_QRS_single:99` lacks an `i < size(FPT,1)` guard (branch 3 has one) → throws on a single-beat FPT.
+
+**Gate:** `replaced_signal`, `intervalSigmoid`, and `ant`/`perc` all match goldens.
+
+---
+
+### Stage 7 — `T_Detection` ★
+The largest single function (534 lines). Full algorithm in §8. `rbio3.3` SWT (bidirectional, negated sum, all levels retained).
+
+This stage carries the **densest concentration of replicated bugs** — budget accordingly:
+- **B11:** a *systematic but inconsistent* off-by-one converting window-relative peak indices to absolute samples (`+offset` where `+offset-1` is meant). ~25 sites are wrong; ~4 are right. **Port index-for-index; do not "tidy" it.**
+- **B9:** the MP/SP loop indexes `TPOS_vector(i)` / `FPT(i,·)` with the *loop counter* instead of `Ind_QRS_normal(i)` — so the carefully-computed "rhythmically normal beats" selection is silently discarded. (`QRS_Detection` does the same thing correctly, proving intent.)
+- **B1:** `T_Detection.m:478` hardcodes `Dx(..., 5)` — a literal column 5 where every neighbouring line uses `lvl`. **Crashes for fs < 224 Hz**, and silently means a different wavelet level at every sample rate.
+- **B3:** the NaN-repair loop *deletes* `isoPosition(1)` instead of repairing it, shifting the array → out-of-bounds later.
+- The running means at `:322`/`:361`/`:508` are computed over **partially-filled, zero-initialised** vectors → **order-dependent. Do not vectorise these loops.**
+- `:508` is a `&&`/`||` precedence trap on a 200-char line — parenthesize explicitly.
+
+**Gate:** `TPOS_vector`, `T_type`, `TPEAK/TON/TOFF` exactly match, all 12 leads, fs ∈ {250, 500, 1000}. Assert the fs<224 Hz crash is reproduced.
+
+---
+
+### Stage 8 — `P_Detection` ★
+477 lines. Gaussian band-pass (`fspecial`), custom quadratic-spline SWT (`h = [1/8,3/8,3/8,1/8]`, `g = [0,-2,2,0]`, unnormalized), PCA+Mahalanobis outlier rejection, rolling 50-beat template delineation.
+
+- `pca(...,'NumComponents',1)` + `mahal(score,score)` → closed form `(s-mean(s))²/var(s,ddof=1)`; the PCA sign convention is irrelevant because the score is only used squared. **No sklearn needed.**
+- ⚠️ **`mconv_same` matters here**: the LP Gaussian kernel length is `round(8*sigma)`, which is **even at fs=500** — exactly where MATLAB and NumPy `'same'` disagree.
+- ⚠️ `P_Detection` **never transposes its input** — a column vector is a hard precondition.
+- **B16:** `p_pos(i,6)` is written where `(i,7)` was meant (Pon clobbered instead of Poff clamped).
+- **B17:** the retry loop's entry test uses `and(...)`/`|| p<=on` and its continue test uses `xor(...)`/`&& p>=on` — different, partly contradictory predicates.
+
+**Gate:** P on/peak/off exactly match, all 12 leads, fs ∈ {250, 500, 1000}.
+
+---
+
+### Stage 9 — `Check_T_Wave` + `Create_Template`
+Off the hot path (nothing calls them), but D2 says port them.
+
+⚠️ **`Create_Template`'s documented default call `Create_Template(sig,fs,FPT)` cannot run** (**B8**): `if isempty(varargin), varargin='ECG'; end` turns `varargin` into a char array, and the next `varargin{1}` throws "Brace indexing is not supported". It also contains the repo's **only** `randn` (`:136`) — on an early-return warning path. Replicate, document, and mark that path as untestable-by-golden.
+
+`Check_T_Wave` has two ~10-line **unreachable** blocks (**B14**), because `all([])` is `true` in MATLAB, making `isempty(X) && ~all(...)` a contradiction.
+
+**Gate:** goldens where runnable; explicit tests asserting the *non*-runnable paths raise the same way MATLAB does.
+
+---
+
+### Stage 10 — Feature extraction + full pipeline parity ★
+`ExtractAmplitudeFeaturesFromFPT`, `ExtractIntervalFeaturesFromFPT`, and the complete `Annotate_ECG_Multi` (`'all'` / `'PQRST'`).
+
+⚠️ `ExtractIntervalFeaturesFromFPT` hardcodes a `2.*` scale factor to convert samples→ms — i.e. **it silently assumes fs = 500 Hz** and is wrong by 2× on the bundled 1000 Hz example. This is a genuine upstream bug (**B25**), and a prime candidate for the `strict_matlab=False` fix. Uses `maxk`/`mink`.
+
+**Gate — the headline milestone, three parts:**
+
+1. **Parity.** Running the exact `Annotate_ExampleECG.m` pipeline (baseline removal → HP/LP → notch → isoline → `Annotate_ECG_Multi`), Python reproduces `FPT_MultiChannel` and all 12 `FPT_Cell` entries **exactly**, plus both feature arrays to 1e-9 — on the bundled example **and across the full Tier-2 corpus** (§6.1): every sample rate, all leads, thousands of records. Parity on one record is a demo; parity on the corpus is a port.
+2. **Coverage.** ≥90% branch coverage on `src/ecgdeli/_matlab/processing/`, with every uncovered branch explained in `PARITY.md` (§6.2).
+3. **Clinical validation.** Delineation metrics against the QTDB and LUDB expert annotations, reported in **both** `strict_matlab` and `fixed` mode (§6.5). Because `wfdb` yields those annotations **0-based**, they are compared against the 0-based facade **with no shift anywhere in the comparison path** (D4) — the one place a stray `±1` would be hardest to notice.
+
+**This is the moment the port is "done" in the sense that matters.**
+
+---
+
+### Stage 11 — `Get_P_Morphology`
+Deliberately last: **the hardest to match numerically**, and a leaf feature nothing else depends on.
+
+- `designfilt('lowpassfir', ...)` → an FIR filter *object*. MATLAB's design (order, window/equiripple) must be reproduced or its coefficients dumped and pinned. Plan: **dump the taps from MATLAB and golden-test against them**, then reimplement.
+- `padarray` → Image Processing Toolbox (available).
+- Full `findpeaks` with `'MinPeakProminence'`, `'MinPeakDistance'`, `'SortStr','descend'`, plus width/prominence outputs. MATLAB's width/prominence definitions differ subtly from `scipy.signal.peak_widths` (reference-level conventions). Expect this to be the fiddliest matching work in the project.
+
+**Gate:** `PMorph` (integer class labels −3…3) matches exactly; `Peaks` to 1e-9.
+
+---
+
+### Stage 12 — Public API, docs, release
+`ecgdeli.annotate(signal, fs)`, `filter_ecg()`, the `FPT` dataclass — **0-based throughout (D4)**, snake_case, full type coverage, docstrings carrying the MATLAB provenance. The README must state the indexing convention prominently and show the `to_matlab()` escape hatch, since anyone arriving from the MATLAB toolbox will expect 1-based and needs to be told once, loudly, that they won't get it.
+
+Port `Annotate_ExampleECG.m` to a script/notebook and reproduce its figures. `README`, `PARITY.md` finalized, `CITATION.cff` carried over, GPL-3.0 inherited from upstream. Publish to PyPI.
+
+**Gate:** `mypy --strict` clean; `ruff` clean; coverage > 90%; the example script runs from a clean `uv sync` and reproduces the reference figures — **indexing the signal directly with facade FPT values, no `±1` anywhere in the example.** If the example needs a shift, D4 has failed.
+
+---
+
+## 8. Algorithm reference (condensed)
+
+**QRS_Detection** — HP 0.5 / LP 30 Butterworth → `decimate` to ~400 Hz (`r = floor(fs/400)`, **passthrough at fs<800**) → pad to a power of 2 with edge replication → **bidirectional Haar SWT** at level `x = ceil(log2(fs/60))`, forward + time-reversed, summed (this cancels Haar's group delay → zero-phase detail envelope) → `abs`, normalize by `std(ddof=1)`, clip at the 99th percentile → adaptive descending-threshold sweep (20 steps × 3 repetitions) over 4-second blocks, thresholds relative to a per-block 95th-percentile baseline → merge regions closer than 100 ms, keep those 5–250 ms long → stop at the first threshold where the region count stops growing → **R = region midpoint** → 3-way consensus vote across the 3 repetitions (≥2 must agree) → per-beat Q/R/S selection: find all extrema by derivative sign change in ±100 ms, build a dominant-polarity template from rhythmically normal beats (45° rotation of the Poincaré RR plot, IQR-trimmed), then classify each beat as biphasic / positive / negative and pick R, with Q and S as the extrema immediately adjacent *in time*. QRS on/off = Q/S ± 25 ms.
+
+**T_Detection** — blank PQRS with sigmoids → HP 0.3 / LP 20 → two-stage median baseline removal → **bidirectional `rbio3.3` SWT** (negated sum, all levels kept) → coarse T position = strongest `|WT|` peak in [QRS-off + 75 ms, midpoint to next R] → isoline positions from WT sign changes → global T polarity from an IQR-trimmed median vote over WT and signal extrema → per-beat 7-branch decision cascade (single peak / negative-only / dominant / late-outlier rejection / negative T / **biphasic discrimination via corroboration at wavelet level `lvl-1`** / default) → refine to a signal max/min within ±40 ms → delineate on/offset by wavelet-energy cumulative distribution (30% / 70% thresholds) cross-checked against level `lvl-1` extrema. J point = `0.5·Ton + 0.5·QRSoff`.
+
+**P_Detection** — Gaussian band-pass (1–15 Hz, identity-minus-Gaussian HP) → blank QRST → **bidirectional custom quadratic-spline SWT** → per RR interval, take the largest-`|WT|` extremum in [R + ant·RR − 35 ms, next Q − 35 ms], validated against a real sign change in the filtered signal → delineate via a **rolling 50-beat template**: PCA + Mahalanobis outlier rejection, compute the template's own on/offset by cumulative-energy thresholds (5% / 85%), then apply the resulting energy *fractions* per beat and snap to the nearest local `|WT|` maximum. First/last beats extrapolated from median offsets.
+
+---
+
+## 9. Risk register
+
+| Risk | Severity | Mitigation |
+|---|---|---|
+| `Get_P_Morphology`'s `designfilt` FIR + full `findpeaks` prominence/width semantics don't match | Medium | Isolated to Stage 11; nothing depends on it. Dump and pin the FIR taps. Accept a documented tolerance if exactness proves infeasible. |
+| Golden files bloat the repo | Low | Two-tier scheme (§6.3): int16 5 s snippets + single-lead intermediates committed under a 1 MiB `make check-size` gate; everything else gitignored and generated on demand. |
+| PhysioNet unavailable, or a database is revised and record contents shift | Low | `tools/corpus.toml` pins record IDs **and a SHA-256 per file**, so a silent upstream change fails loudly instead of quietly moving the goldens. Tier 1 is committed, so CI never depends on the network. |
+| Corpus records hit MATLAB crash paths (**B7**, **B15**) during bulk golden generation | Medium | Expected, not a defect — those crashes are part of the spec. `gen_goldens.m` wraps each record in `try/catch` and records the **failure mode** as the golden, so the port is validated against MATLAB's errors too, not just its successes. |
+| MATLAB **trial** license expires mid-port | **High** | **Generate the complete golden set — every checkpoint, every sample rate, all 12 leads, all filter branches — during Stages 0–1, while the license is live.** Do not defer golden generation to the stage that consumes it. Once the goldens are on disk, the rest of the port needs no MATLAB at all. |
+| Accumulated float drift flips an `argmax` and shifts a sample index | Medium | The checkpoint dumps localize it immediately. Observed drift is ~1e-13, ~3 orders below anything that could flip a realistic comparison. |
+
+> **The license-expiry risk is the one that can actually sink the project.** Front-load golden generation.
+
+---
+
+## 10. Bug register (seed for `PARITY.md`)
+
+| ID | Location | Defect |
+|---|---|---|
+| B1 | `Sync_Channels.m:143` | Calls `Sync_Class`, **which does not exist in the repo**. Function cannot run. |
+| B2 | `Sync_Channels.m:169` | Sorts by column 3 (P-offset) instead of 6 (R); the permutation is applied to one output but not the other → the two returns are mutually misaligned. |
+| B3 | `Sync_R_Peaks.m:122` | No `isempty(M)` guard (both siblings have one) → throws when no beat is accepted. |
+| B4 | `QRS_Detection.m:271` | `QRS_region` built from the **untrimmed** `R_Synced`, then indexed with **trimmed** row numbers → row misalignment whenever trimming fires. |
+| B5 | `QRS_Detection.m:278` | Tests `R_Synced(1)+WB` where `R_Synced(end)` is meant, then keeps the tail. |
+| B6 | `Check_Small_RR.m:57` | The `d1 > d2` roughness comparison appears **inverted** (removes the beat that yields the *rougher* series). |
+| B7 | `QRS_Detection.m:156` | `rms_Dx_base` never preallocated; `n2 = -1` for signals < 4 s → "Undefined variable" throw. |
+| B8 | `Create_Template.m:55` | `varargin='ECG'` makes it a char array; the next `varargin{1}` throws. **The documented default call cannot run.** |
+| B9 | `T_Detection.m:226,239` | MP/SP loop indexes with the loop counter instead of `Ind_QRS_normal(i)` → the normal-beat selection is silently discarded. (Same bug at `Check_T_Wave.m:131`.) |
+| B10 | `QRS_Detection.m:245` | `cell(3)` creates a **3×3** cell array, not 3×1. Works only by accident of linear indexing. |
+| B11 | `T_Detection.m` (~25 sites) | **Systematic but inconsistent off-by-one** converting window-relative indices to absolute samples (`+offset` vs `+offset-1`). ~4 sites are correct. T peaks/onsets land 1 sample late. |
+| B12 | `T_Detection.m:120` | Right search bound is the midpoint to the **previous** R — i.e. before the left bound → the `find` is almost always empty → always takes the fallback. |
+| B13 | `T_Detection.m:157` | `zerocrossings` never cleared between beats; a stale tail can survive into `find`. |
+| B14 | `Check_T_Wave.m:173,191` | Two ~10-line blocks are **unreachable**: `isempty(X) && ~all(Dy(X)<0)` is a contradiction because `all([]) == true`. |
+| B15 | `T_Detection.m:478` | Hardcoded `Dx(..., 5)` where `lvl` is meant. **Crashes for fs < 224 Hz**; silently selects a different wavelet level at every other rate. |
+| B16 | `P_Detection.m:383` | Sets column 6 (Pon) where column 7 (Poff) is meant. |
+| B17 | `P_Detection.m:224` vs `:227` | Retry-loop entry uses `and(...)`, continue uses `xor(...)`; `||`/`&&` also inverted. |
+| B18 | `P_Detection.m:294` | Uses the global `p(i,1)` where the block-local `p_pos(i,1)` is meant → wrong beat for blocks after the first. |
+| B19 | `T_Detection.m:196` | NaN-repair **deletes** `isoPosition(1)` instead of repairing → shifts the array → out-of-bounds. |
+| B20 | `Check_T_Wave.m:268` | Misplaced parenthesis: `round(k*(FPT(:,10)+(1-k)*FPT(:,7)))`. `T_Detection.m:529` has it right. |
+| B21 | `Create_Template.m:187` | Indexes `Matrix_ecg`'s columns with FPT beat numbers → out of bounds. |
+| B22 | `Create_Template.m:222` | De-means `Template`, *then* subtracts `mean(Template)` (now ≈0) from `Template_matrix` → the matrix is never actually de-meaned. |
+| B23 | `T_Detection.m:253` | No empty-guard on the four `median(...)` → `T_type` can be NaN → silently takes the negative branch. `Check_T_Wave` guards this; `T_Detection` doesn't. |
+| B24 | `QRS_Detection.m:53` | `size(varargin,1)==2` is never true for a row cell → the `'mute'` option is **unreachable**. |
+| B25 | `ExtractIntervalFeaturesFromFPT.m:71-81` | Hardcoded `2.*` samples→ms factor **assumes fs = 500 Hz**; wrong by 2× on the bundled 1000 Hz example. |
+| B26 | `QRS_Detection.m:428` vs `Check_R_Peaks_Multi.m:237` | `donoff` is 25 ms in one and 20 ms in the other; **both comments say 20 ms**. |
+
+---
+
+## 11. Sequencing summary
+
+```
+Stage 0  skeleton + golden harness      ─┐
+Stage 1  compat.py  ★                    │  foundation — do not rush
+Stage 2  filtering/                     ─┘  (proven to 1e-13)
+
+Stage 3  FPT model + pure helpers       ─┐
+Stage 4  QRS_Detection ★                 │  R peaks: the anchor everything reads
+Stage 5  Sync_Beats + QRS end-to-end    ─┘
+
+Stage 6  Remove_PQRS / QRST / QRS_single ─┐
+Stage 7  T_Detection ★                    │  T and P are independent given QRS —
+Stage 8  P_Detection ★                    │  Stages 7 and 8 may be done in either order
+Stage 9  Check_T_Wave + Create_Template  ─┘
+
+Stage 10 features + FULL PIPELINE PARITY ★★  ← the milestone that matters
+Stage 11 Get_P_Morphology                    (hardest to match; leaf)
+Stage 12 API, docs, release
+```
+
+**Hard ordering contract** (from the MATLAB): `QRS_Detection` (writes cols 4–8) → `T_Detection` (reads 6, 8; writes 9–12) → `P_Detection` (reads 5, 6; writes 1–3). T and P do not read each other's columns, so they are independent given QRS.
+
+**Do first, before anything else:** fetch the corpus (§6.1) and generate the complete golden set across it — every record, rate, lead and checkpoint — **while the MATLAB trial license is live** (§9). Once those files are on disk, Stages 1–12 need no MATLAB at all. If the license lapses first, the port loses its only source of ground truth.
