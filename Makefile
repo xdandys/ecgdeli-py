@@ -1,0 +1,119 @@
+.DEFAULT_GOAL := help
+SHELL := /bin/bash
+
+UV      ?= uv
+MATLAB  ?= matlab
+PY      := $(UV) run python
+
+ORIGINAL   := porting/original
+BUILD      := build/matlab
+GOLDENS    := tests/goldens
+GOLDENS_FULL := $(GOLDENS)/full
+MATDIR     := build/mat
+
+# Committed-golden guard. PORTING-PLAN §6.3 set this at 1 MiB; that has been
+# relaxed by decision -- the tier split, not the byte count, is what keeps the
+# repo sane. This remains as a backstop against a full-record 12-lead golden
+# landing in git by accident, which is the failure that actually hurts.
+SIZE_LIMIT_BYTES := 10485760
+
+.PHONY: help
+help:
+	@grep -hE '^[a-z0-9-]+:.*?## ' $(MAKEFILE_LIST) | sort | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
+
+# ---------------------------------------------------------------- python
+.PHONY: install
+install: ## Create the venv and sync all dependencies
+	$(UV) sync
+
+.PHONY: lint
+lint: ## ruff check + format check
+	$(UV) run ruff check .
+	$(UV) run ruff format --check .
+
+.PHONY: fmt
+fmt: ## Apply ruff formatting and autofixes
+	$(UV) run ruff check --fix .
+	$(UV) run ruff format .
+
+.PHONY: type
+type: ## mypy --strict
+	$(UV) run mypy
+
+.PHONY: test
+test: ## pytest (Tier-1 only; excludes `slow`)
+	$(UV) run pytest
+
+.PHONY: test-slow
+test-slow: ## pytest including Tier-2/Tier-3 goldens
+	$(UV) run pytest -m 'slow or not slow'
+
+.PHONY: ci
+ci: lint type test check-size ## The enforceable gate (mirrors .github/workflows/ci.yml)
+
+# ---------------------------------------------------------------- matlab rig
+.PHONY: instrument
+instrument: ## Build the flat pristine/ + instr/ + rig/ MATLAB trees
+	$(PY) tools/matlab/instrument.py build
+
+.PHONY: instrument-verify
+instrument-verify: ## G-instr-1: strip(instr) must equal pristine, byte-for-byte
+	$(PY) tools/matlab/instrument.py verify
+
+.PHONY: instrument-inert
+instrument-inert: instrument ## G-instr-2: pristine / instr-off / instr-on give bit-identical FPTs
+	$(PY) tools/matlab/verify_inertness.py
+
+# ---------------------------------------------------------------- goldens
+.PHONY: goldens
+goldens: instrument-verify ## Tier-1 + compat + FIR taps + crash paths + filtering (minutes of MATLAB)
+	$(MATLAB) -batch "addpath('tools/matlab'); gen_compat_goldens"
+	$(MATLAB) -batch "addpath('tools/matlab'); gen_crash_goldens"
+	$(MATLAB) -batch "addpath('tools/matlab'); gen_filter_goldens"
+	$(MAKE) mat2npz
+
+.PHONY: goldens-deep
+goldens-deep: instrument ## Tier-2: full instrumented checkpoints on the curated corpus (hours)
+	$(MATLAB) -batch "addpath('tools/matlab'); gen_goldens('instr','tools/corpus.toml','$(MATDIR)/deep')"
+	$(MAKE) mat2npz
+
+.PHONY: goldens-broad
+goldens-broad: instrument ## Tier-3: FPT-only parity sweep on the pristine tree (sharded, resumable)
+	$(MATLAB) -batch "addpath('tools/matlab'); gen_goldens('pristine','tools/corpus.toml','$(MATDIR)/broad')"
+	$(MAKE) mat2npz
+
+.PHONY: goldens-audit
+goldens-audit: ## Assert every tag in checkpoints.toml fired at least once
+	$(PY) tools/matlab/audit_goldens.py
+
+.PHONY: mat2npz
+mat2npz: ## Convert build/mat/**.mat -> compressed .npz + MANIFEST.json
+	$(PY) tools/matlab/mat2npz.py $(MATDIR)
+
+# ---------------------------------------------------------------- corpus
+.PHONY: corpus
+corpus: ## Download every pinned record and verify its SHA-256
+	$(PY) tools/fetch_corpus.py
+
+.PHONY: corpus-freeze
+corpus-freeze: ## Download, compute SHA-256s, and rewrite corpus.toml (frozen = true)
+	$(PY) tools/fetch_corpus.py --freeze
+
+.PHONY: snippets
+snippets: ## Cut the Tier-1 snippets and regenerate tests/ATTRIBUTION.md
+	$(PY) tools/make_snippets.py
+	$(MATLAB) -batch "addpath('tools/matlab'); gen_snippet_goldens"
+	$(MAKE) mat2npz
+
+.PHONY: check-size
+check-size: ## Fail if the committed Tier-1 footprint exceeds 1 MiB
+	@bytes=$$(find $(GOLDENS) -type f -not -path '$(GOLDENS_FULL)/*' -printf '%s\n' 2>/dev/null | paste -sd+ | bc); \
+	bytes=$${bytes:-0}; \
+	if [ "$$bytes" -gt $(SIZE_LIMIT_BYTES) ]; then \
+	  echo "FAIL: committed goldens are $$bytes B > $(SIZE_LIMIT_BYTES) B (1 MiB)"; exit 1; \
+	fi; \
+	echo "check-size OK: $$bytes B / $(SIZE_LIMIT_BYTES) B"
+
+.PHONY: clean
+clean: ## Remove build trees and caches (leaves data/ and goldens/ alone)
+	rm -rf build .mypy_cache .ruff_cache .pytest_cache

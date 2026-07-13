@@ -1,0 +1,43 @@
+cff-version: 1.2.0
+title: ecgdeli-py
+message: >-
+  ecgdeli-py is a Python port of ECGdeli. If you use it in research,
+  please cite the original ECGdeli paper (below, under `references`) --
+  the algorithms are theirs.
+type: software
+authors:
+  - family-names: Strnad
+    given-names: Daniel
+license: GPL-3.0-or-later
+repository-code: "https://github.com/KIT-IBT/ECGdeli"
+abstract: >-
+  A faithful, numerically validated Python port of ECGdeli, the open-source
+  ECG delineation toolbox for MATLAB by KIT-IBT. Bug-for-bug compatible with
+  the MATLAB original by default; documented fixes are opt-in.
+references:
+  - type: article
+    title: "ECGdeli - An open source ECG delineation toolbox for MATLAB"
+    authors:
+      - family-names: Pilia
+        given-names: Nicolas
+      - family-names: Nagel
+        given-names: Claudia
+      - family-names: Lenis
+        given-names: Gustavo
+      - family-names: Becker
+        given-names: Silvia
+      - family-names: Dössel
+        given-names: Olaf
+      - family-names: Loewe
+        given-names: Axel
+    journal: SoftwareX
+    volume: 13
+    start: 100639
+    year: 2021
+    doi: 10.1016/j.softx.2020.100639
+  - type: software
+    title: ECGdeli
+    version: "1.1"
+    doi: 10.5281/zenodo.7191379
+    repository-code: "https://github.com/KIT-IBT/ECGdeli"
+    license: GPL-3.0-or-later

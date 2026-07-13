@@ -1,0 +1,77 @@
+[project]
+name = "ecgdeli"
+version = "0.0.0"
+description = "A faithful, numerically validated Python port of the KIT-IBT ECGdeli MATLAB ECG delineation toolbox"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+authors = [{ name = "Daniel Strnad" }]
+keywords = ["ecg", "delineation", "qrs", "electrocardiography", "biosignal"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Medical Science Apps.",
+]
+dependencies = ["numpy>=1.26", "scipy>=1.11", "pywavelets>=1.5"]
+
+[project.urls]
+Homepage = "https://github.com/KIT-IBT/ECGdeli"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ecgdeli"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pytest-cov>=5",
+    "ruff>=0.6",
+    "mypy>=1.11",
+    "pre-commit>=3.8",
+    # Corpus tooling only. `wfdb` and `tomli-w` are NEVER imported by `ecgdeli`
+    # itself -- they belong to tools/, not to the library. See PORTING-PLAN.md §3.
+    "wfdb>=4.1",
+    "tomli-w>=1.0",
+]
+
+# ---------------------------------------------------------------- ruff
+[tool.ruff]
+line-length = 100
+src = ["src", "tools", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "UP", "B", "SIM", "NPY", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+# The _matlab/ transliteration deliberately mirrors MATLAB's naming so it can be
+# diffed against the source (PORTING-PLAN.md D3). N806 = non-lowercase locals.
+"src/ecgdeli/_matlab/**" = ["N801", "N802", "N803", "N806"]
+
+# ---------------------------------------------------------------- mypy
+[tool.mypy]
+strict = true
+files = ["src", "tools", "tests"]
+# No `python_version` pin: numpy's bundled stubs use PEP 695 `type` statements,
+# which mypy only parses when analysing 3.12+. Pinning to our 3.11 floor makes
+# mypy choke on numpy itself. The floor is still enforced -- ruff's target-version
+# comes from requires-python, and CI runs the test suite on 3.11.
+
+[[tool.mypy.overrides]]
+module = ["pywt.*", "wfdb.*", "scipy.*", "tomli_w.*"]
+ignore_missing_imports = true
+
+# ---------------------------------------------------------------- pytest
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not slow' --strict-markers"
+markers = [
+    "slow: Tier-2/Tier-3 goldens; requires `make goldens-deep` / `make goldens-broad`",
+    "matlab: requires a live MATLAB license",
+]

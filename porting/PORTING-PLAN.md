@@ -202,7 +202,7 @@ Two tiers, with a hard split.
 
 **Tier 1 — committed. Hard budget: 1 MiB.** Runs in CI on every push.
 
-- ~10–12 curated **5-second snippets**, stored as **int16 raw ADC + gain/offset** — WFDB's native representation, so it is lossless *and* 4× smaller than float64. A 5 s × 12-lead @ 500 Hz snippet is 60 KB raw, ≈35 KB `savez_compressed`.
+- ~10–12 curated **5-second snippets**, stored as **int16 raw ADC + gain/offset** — WFDB's native representation, so it is lossless *and* 4× smaller than float64. A 5 s × 12-lead @ 500 Hz snippet is **120 KB** raw (`5000 × 12 × 2 B`), ≈70 KB `savez_compressed`. *(Corrected — see Errata E3. The original figure of 60 KB was 2× low, and twelve such snippets would have exceeded the budget before a single golden was added. Cut **leads**, not records: record diversity is the point of Tier 1, lead diversity is free in Tier 2.)*
 - Their **FPT goldens** — integer N×13 tables; a 5 s snippet holds ~7 beats, so ~1 KB each. Negligible.
 - **Single-lead** intermediate-signal goldens (`Dx`, filtered signals, `TPOS`, `isoPosition`, …). A 5 s single-lead float64 checkpoint is 20 KB; it is the *12-lead* intermediates that blow the budget, so committed intermediates are single-lead only.
 - Compat-layer goldens (scalars, tiny arrays).
@@ -256,7 +256,13 @@ Read this column first: **"Gate"** is what makes the stage objectively finished.
 - `tests/conftest.py` with a `golden(name)` fixture, a `slow` marker for Tier 2, and the shared tolerance constants.
 - `porting/PARITY.md` seeded with the bug register from §10.
 
-**Gate:** `uv run pytest` passes (one smoke test), `ruff check`, `mypy --strict`; `make corpus` pulls all eight databases; `make snippets` produces a Tier-1 set under 1 MiB; `make goldens` produces at least the filtering `.npz` set from the real MATLAB.
+**Gate (revised — see Errata E2):** `make ci` green (`ruff`, `mypy --strict`, `pytest`); `make corpus` fetches every pinned record and re-verifies its SHA-256; `make goldens` produces the filtering `.npz` set from the real MATLAB.
+
+Plus three gates on the harness itself, which the original plan did not have and without which no golden can be trusted:
+
+- **G-instr-1** — stripping the injected `ECGDELI_CKPT` lines from the instrumented tree reproduces `porting/original/` **byte-for-byte** (proves the instrumentation is *insert-only*).
+- **G-instr-2** ★ — `pristine` / `instr-disarmed` / `instr-armed` produce **bit-identical** `FPT_MultiChannel` and all 12 `FPT_Cell{i}` (proves it is *inert*). G-instr-1 alone only shows the lines are removable, not that they change nothing.
+- **G-instr-3** — every ECGdeli function resolves inside the active build tree, re-checked *after* the first `Annotate_ECG_Multi` call, because that function runs its own `addpath`.
 
 ---
 
@@ -323,7 +329,14 @@ The two functions share ~90% of the Q/R/S selection logic (`QRS_Detection.m:295-
 
 Watch for: **B4** (`QRS_region` built from the *untrimmed* `R_Synced`, then indexed with trimmed row numbers), **B7** (`rms_Dx_base` never preallocated → signals < 4 s throw "Undefined variable"), **B9** (`cell(3)` builds a 3×3 cell array, works only by accident).
 
-**Gate:** R-peak sample indices **exactly** equal MATLAB's on all 12 leads at fs ∈ {250, 360, 500, 1000}. (Reference: MATLAB finds **197 beats** on lead 1 of the example record; first R peaks `[457, 1039, 1621, 2199, 2773, 3346, 3915, 4482]`.) Bisect using the `Dx` / `Bound_A,B` / `R_Cell` checkpoints.
+**Gate:** R-peak sample indices **exactly** equal MATLAB's on all 12 leads at fs ∈ {250, 360, 500, 1000}. Bisect using the `Dx` / `Bound_A,B` / `R_Cell` checkpoints.
+
+> **Reference values — corrected 2026-07-13 (see Errata E1).** Measured on MATLAB R2026a, demo chain `raw → HP/LP(1,40) → Notch(50,1) → Isoline`, lead 1 of the bundled record. **The gate must name which table it asserts**: the two differ by one sample on most beats, because `Sync_Beats` votes across channels.
+>
+> | Table | Beats | First 8 R peaks (1-based) |
+> |---|---|---|
+> | `QRS_Detection` direct ≡ pipeline `FPT_Cell{1}` | 197 | `[457 1039 1621 2199 2773 3346 3915 4481]` |
+> | `FPT_MultiChannel` | 197 | `[457 1040 1622 2200 2774 3347 3916 4483]` |
 
 ---
 
@@ -443,6 +456,8 @@ Port `Annotate_ExampleECG.m` to a script/notebook and reproduce its figures. `RE
 | Accumulated float drift flips an `argmax` and shifts a sample index | Medium | The checkpoint dumps localize it immediately. Observed drift is ~1e-13, ~3 orders below anything that could flip a realistic comparison. |
 
 > **The license-expiry risk is the one that can actually sink the project.** Front-load golden generation.
+>
+> **The MATLAB R2026a trial on this machine expires `2026-08-03`.** (Measured from `/opt/MATLAB/R2026a/licenses/trial_13956355_R2026a.lic`.) Every golden must exist on disk before then; after that date nothing in `tools/matlab/` can be re-run, and any stage still lacking its ground truth loses it permanently. Stage 0 banked the artefacts that cost minutes (compat primitives, the two `designfilt` FIR tap vectors, the crash-path `MException`s, filtering). The multi-hour runs — `make goldens-deep` and `make goldens-broad` — are still outstanding and must land before the deadline.
 
 ---
 
@@ -476,8 +491,24 @@ Port `Annotate_ExampleECG.m` to a script/notebook and reproduce its figures. `RE
 | B24 | `QRS_Detection.m:53` | `size(varargin,1)==2` is never true for a row cell → the `'mute'` option is **unreachable**. |
 | B25 | `ExtractIntervalFeaturesFromFPT.m:71-81` | Hardcoded `2.*` samples→ms factor **assumes fs = 500 Hz**; wrong by 2× on the bundled 1000 Hz example. |
 | B26 | `QRS_Detection.m:428` vs `Check_R_Peaks_Multi.m:237` | `donoff` is 25 ms in one and 20 ms in the other; **both comments say 20 ms**. |
+| **B27** | `Get_P_Morphology.m:58,226` | **Added 2026-07-13.** Both `designfilt` calls hardcode `'SampleRate', 1000`, ignoring the `samplerate` argument. Same class as B25 — and the silver lining is that it makes the FIR taps record-independent, so there are only **two** tap vectors in the whole project. |
+| **B28** | `Annotate_ExampleECG.m:102,110` | **Added 2026-07-13.** The example extracts `FPT_Cell{3,1}` and plots `ecg_filtered_isoline(:,3)` — **lead 3** — while naming the variable `FPT_LeadI`. Not a library bug, but a landmine in Stage 12's "reproduce the figures" gate. |
+
+The live register, with replication status and measured `MException` identifiers, is `porting/PARITY.md`.
 
 ---
+
+## 12. Errata
+
+Found while building the Stage-0 harness; each verified against MATLAB R2026a on this machine. Details and evidence in `porting/PARITY.md`.
+
+| # | Correction |
+|---|---|
+| **E1** | **Stage 4's gate quoted the wrong R peak.** `4482` matches neither `FPT_Cell{1}` (**4481**) nor `FPT_MultiChannel` (**4483**). The gate now names which table it asserts. In a port whose register is largely off-by-ones, a wrong reference value in the gate is the most expensive error available. |
+| **E2** | **Stage 0's gate contradicted §9/§11** — it asked only for the filtering goldens, while §9 says to generate everything while the license lives. Resolved by splitting on cost, not on stage: Stage 0 banks everything that takes **minutes** (compat primitives, the two `designfilt` FIR tap vectors, crash-path `MException`s, filtering), and the multi-**hour** deep-checkpoint and broad-sweep runs are deferred to their consuming stages, one `make` call away. |
+| **E3** | **§6.3's snippet arithmetic was 2× low** (120 KB, not 60 KB, for a 5 s 12-lead @500 Hz int16 snippet). The 1 MiB cap has since been relaxed by decision; the tier split, not the byte count, is what keeps the repo sane. |
+| **E4** | **B7's second site was mis-stated.** `Remove_QRS_single` does *not* throw on a single-beat FPT — a realistic beat takes the guarded branch. Reaching the unguarded `:99` requires `FPT(i,6) == 0`, the "not detected" sentinel. See PARITY. |
+| **E5** | **Every §5 checkpoint requires instrumenting the MATLAB source.** All three detectors return only `FPT`; `T_Detection`'s help block advertises ten outputs against a one-output declaration. The plan assumed these intermediates were obtainable from outside. They are not — hence `tools/matlab/instrument.py` and the three G-instr gates. |
 
 ## 11. Sequencing summary
 

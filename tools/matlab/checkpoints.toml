@@ -1,0 +1,299 @@
+# Checkpoint sites for the MATLAB golden harness.
+#
+# WHY LINE NUMBERS ARE SAFE HERE. The ECGdeli source is a git submodule pinned
+# at a fixed commit, and every file below carries its SHA-256. If a file ever
+# changes, instrument.py refuses to run. So line numbers cannot rot -- and they
+# are the only unambiguous way to name a site, because the natural anchors are
+# often bare `end` lines and QRS_Detection contains three near-identical blocks
+# that no text pattern can tell apart. `expect` is a readability cross-check,
+# not the lookup key.
+#
+# `vars` omitted  => snapshot every local in scope (the right default at exits).
+# `vars` present  => snapshot only these (the right default inside hot loops).
+#
+# Filtering/ has ZERO sites on purpose: every filtering checkpoint PORTING-PLAN
+# §5 asks for is already a return value. Call the functions and save the outputs.
+
+[meta]
+schema = 1
+submodule_commit = "c3738612771264e4d6c4686898ef7b2d6a700ad3"
+
+# ---------------------------------------------------------------------------
+# QRS_Detection  (Stage 4)
+# ---------------------------------------------------------------------------
+[[file]]
+path = "ECG_Processing/QRS_Detection.m"
+sha256 = "e127007170e650a3dddb0766bbdb1d89acedc9fda21866055deddafd5e5d0d6d"
+
+  # Early exit: all(abs(signal)<eps). A real branch -- dead leads exist.
+  [[file.site]]
+  line = 80
+  expect = "    return"
+  where = "before"
+  tag = "QRS_Detection@exit_flat"
+
+  # The QRS detail envelope + the decimated signal. `r == 1` at fs=500 is the
+  # decimate landmine (§2); capturing `signal` here pins what MATLAB actually fed
+  # the wavelet.
+  [[file.site]]
+  line = 140
+  expect = "Dx(Dx>saturation)=saturation;"
+  where = "after"
+  tag = "QRS_Detection@dx_ready"
+  vars = ["Dx", "Dx2", "signal", "samplerate", "x", "l", "l1", "l2", "saturation", "r", "flagdownsample"]
+
+  # B7: rms_Dx_base is never preallocated. For signals < 4 s, n2 = -1 and this
+  # throws "Undefined variable". The checkpoint is what proves we reproduce it.
+  [[file.site]]
+  line = 172
+  expect = "    end"
+  where = "after"
+  tag = "QRS_Detection@rms_base"
+  vars = ["j", "n1", "n2", "rms_Dx_base", "Tl", "threshold"]
+
+  # The (j, H) adaptive-threshold sweep. Per-iteration, so it must be whitelisted.
+  [[file.site]]
+  line = 221
+  expect = "        NR_vec(H)=length(Bound_A);"
+  where = "after"
+  tag = "QRS_Detection@thresh_sweep"
+  vars = ["j", "H", "Bound_A", "Bound_B", "NR_vec", "Tl"]
+
+  # B10: cell(3) makes a 3x3 cell array, not 3x1. Works only by linear indexing.
+  [[file.site]]
+  line = 238
+  expect = "    R_Cell{j}=round(QRS_pos);"
+  where = "after"
+  tag = "QRS_Detection@rcell"
+  vars = ["j", "QRS_pos", "R_Cell", "Bound_A", "Bound_B"]
+
+  [[file.site]]
+  line = 252
+  expect = "R_Synced=FPT_Synced(:,6);"
+  where = "after"
+  tag = "QRS_Detection@synced"
+  vars = ["R_Synced", "FPT_Synced", "FPT_Cell", "R_Cell"]
+
+  [[file.site]]
+  line = 267
+  expect = "    return"
+  where = "before"
+  tag = "QRS_Detection@exit_no_qrs"
+
+  # B4 SEAM. QRS_region is built from the UNTRIMMED R_Synced on this line, and
+  # R_Synced is trimmed immediately afterwards -- so later rows are misaligned.
+  # Capturing both here and at @qrs_vectors is what makes B4 bisectable.
+  [[file.site]]
+  line = 271
+  expect = "    QRS_region=[R_Synced-WB,R_Synced+WB];"
+  where = "after"
+  tag = "QRS_Detection@qrs_region"
+  vars = ["WB", "QRS_region", "R_Synced"]
+
+  [[file.site]]
+  line = 287
+  expect = "    return"
+  where = "before"
+  tag = "QRS_Detection@exit_too_few"
+
+  # The dominant-polarity template (Poincare-rotation normal-beat selection).
+  [[file.site]]
+  line = 328
+  expect = "    R_type=sign(max(Template)+min(Template));"
+  where = "after"
+  tag = "QRS_Detection@template"
+  vars = ["Template", "R_type", "QRS_Matrix", "QRS_Matrix_selected", "MP",
+          "Ind_QRS_normal", "SCORE", "D1", "Thl1", "Th11", "Th12", "Th21", "Th22", "I_ext"]
+
+  # B26: donoff is 25 ms here and 20 ms in Check_R_Peaks_Multi; both comments say 20.
+  [[file.site]]
+  line = 472
+  expect = "FPT(:,8)=QRSoffPOS_vector;"
+  where = "after"
+  tag = "QRS_Detection@qrs_vectors"
+  vars = ["FPT", "RPOS_vector", "QPOS_vector", "SPOS_vector",
+          "QRSonPOS_vector", "QRSoffPOS_vector", "donoff", "QRS_region", "R_Synced", "R_type"]
+
+  [[file.site]]
+  line = 476
+  expect = "FPT(remove+1,:)=[];"
+  where = "after"
+  tag = "QRS_Detection@exit"
+
+# ---------------------------------------------------------------------------
+# T_Detection  (Stage 7) -- the densest concentration of replicated bugs
+# ---------------------------------------------------------------------------
+[[file]]
+path = "ECG_Processing/T_Detection.m"
+sha256 = "8180918c163f6d58eb14e1ca52b3529cbcaf878ef381d25cb1c65855737655d5"
+
+  # Bidirectional rbio3.3 SWT, negated sum, ALL levels retained.
+  [[file.site]]
+  line = 107
+  expect = "Dx=-(Dx1+Dx2);"
+  where = "after"
+  tag = "T_Detection@wavelet"
+  vars = ["Dx", "Dx1", "Dx2", "x", "lvl", "l", "l1", "l2",
+          "signal", "signal_prefiltered", "intervalSigmoid", "baseline"]
+
+  # B12: the right search bound is the midpoint to the PREVIOUS R -- i.e. before
+  # the left bound -- so the find is almost always empty and the fallback always
+  # fires. TPOS_vector is where that shows up.
+  [[file.site]]
+  line = 141
+  expect = "end"
+  where = "after"
+  tag = "T_Detection@tpos"
+  vars = ["TPOS_vector", "pks", "locs", "RR", "next"]
+
+  # B13: zerocrossings is never cleared between beats -- a stale tail can survive.
+  [[file.site]]
+  line = 193
+  expect = "end"
+  where = "after"
+  tag = "T_Detection@isopos_raw"
+  vars = ["isoPosition", "signum", "zerocrossings", "x", "diffiso"]
+
+  # B19: the NaN-repair loop DELETES isoPosition(1) instead of repairing it,
+  # shifting the whole array. Compare against @isopos_raw to see the shift.
+  [[file.site]]
+  line = 204
+  expect = "end"
+  where = "after"
+  tag = "T_Detection@isopos"
+  vars = ["isoPosition", "correctionIsoPos", "dIso"]
+
+  # B9: this loop indexes TPOS_vector(i) / FPT(i,.) with the LOOP COUNTER instead
+  # of Ind_QRS_normal(i) -- so the normal-beat selection is silently discarded.
+  # The running means here are order-dependent: DO NOT VECTORISE.
+  [[file.site]]
+  line = 242
+  expect = "end"
+  where = "after"
+  tag = "T_Detection@mpsp"
+  vars = ["MP", "SP", "Ind_QRS_normal", "TPEAK_vector", "SCORE", "D1", "Thl1"]
+
+  # B23: no empty-guard on the four median() calls -> T_type can be NaN, which
+  # then silently takes the negative branch.
+  [[file.site]]
+  line = 264
+  expect = "end"
+  where = "after"
+  tag = "T_Detection@ttype"
+  vars = ["T_type", "MP", "SP", "Th11", "Th12", "Th21", "Th22",
+          "ThS11", "ThS12", "ThS21", "ThS22"]
+
+  # After the 7-branch per-beat cascade and the +/-40 ms refinement.
+  [[file.site]]
+  line = 390
+  expect = "end"
+  where = "after"
+  tag = "T_Detection@tpeak"
+  vars = ["TPEAK_vector", "TPOS_vector", "T_type", "lvl"]
+
+  # B11 (~25 sites) and B15 (the hardcoded Dx(...,5) at :478, which crashes below
+  # 224 Hz) both live in the loop that ends here.
+  [[file.site]]
+  line = 515
+  expect = "end"
+  where = "after"
+  tag = "T_Detection@delineate"
+  vars = ["TON_vector", "TOFF_vector", "TON", "TOFF", "threshold_distribution", "isoPosition"]
+
+  [[file.site]]
+  line = 533
+  expect = "end"
+  where = "after"
+  tag = "T_Detection@exit"
+
+# ---------------------------------------------------------------------------
+# P_Detection  (Stage 8) -- NOTE: the only file with a subfunction. The main
+# function's `end` is at 422; search_p spans 424-476.
+# ---------------------------------------------------------------------------
+[[file]]
+path = "ECG_Processing/P_Detection.m"
+sha256 = "ef8a735c291b10b283c8655a52b3d8e55de967a5a25c09dd2b0b9e0da318b97b"
+
+  [[file.site]]
+  line = 54
+  expect = "    return;"
+  where = "before"
+  tag = "P_Detection@exit_too_many_args"
+
+  # The identity-minus-Gaussian band-pass. mconv_same matters here: the LP kernel
+  # length is round(8*sigma), which is EVEN at fs=500 -- exactly where MATLAB's
+  # conv(...,'same') offset and NumPy's disagree.
+  [[file.site]]
+  line = 90
+  expect = "end"
+  where = "after"
+  tag = "P_Detection@gauss_bp"
+  vars = ["filteredsignal", "h", "sigma", "length_Gauss", "flagsingle"]
+
+  # Custom quadratic-spline SWT, unnormalized: h=[1/8,3/8,3/8,1/8], g=[0,-2,2,0].
+  [[file.site]]
+  line = 149
+  expect = "sum_sig=Dx+Dx2;"
+  where = "after"
+  tag = "P_Detection@wavelet"
+  vars = ["Dx", "Dx2", "sum_sig", "replaced_signal", "ant", "x", "l", "l1", "l2", "g", "h"]
+
+  [[file.site]]
+  line = 175
+  expect = "end"
+  where = "after"
+  tag = "P_Detection@intervals"
+  vars = ["on", "off", "rpeak", "RRint", "ant", "d_sum_sig", "d_filteredsignal"]
+
+  # Per RR interval. B17 lives just below: the retry loop's entry test uses
+  # and(...)/`|| p<=on` while its continue test uses xor(...)/`&& p>=on`.
+  [[file.site]]
+  line = 210
+  expect = "    p{i,2}=all_wt_max;"
+  where = "after"
+  tag = "P_Detection@allwtmax"
+  vars = ["i", "all_wt_max", "pos_wt_max", "neg_wt_max", "on", "off"]
+
+  [[file.site]]
+  line = 260
+  expect = "FPTp(:,2)=p(:,1);"
+  where = "after"
+  tag = "P_Detection@p_peaks"
+  vars = ["p", "FPTp", "numberofwaves", "segmint"]
+
+  # The rolling 50-beat template, per block `a`. B18 is inside the segmentation
+  # loop just above: line 294 tests `p(i,1)` where `p_pos(i,1)` is meant, so every
+  # block after the first reads the wrong beat. Only reachable with >50 beats --
+  # which is why corpus.toml keeps full-length records.
+  [[file.site]]
+  line = 330
+  expect = "        thresh_plus=area_pwavetemp_plus(end)/area_plus(end);"
+  where = "after"
+  tag = "P_Detection@template"
+  vars = ["a", "numberit", "sp", "p_pos", "local_FPT", "segments_pos", "meansegments_pos",
+          "template_distribution", "pon_template", "poff_template",
+          "thresh_plus", "thresh_minus", "segmint"]
+
+  # B16: p_pos(i,6) is written on :383 where (i,7) was meant -- Pon clobbered
+  # instead of Poff clamped.
+  [[file.site]]
+  line = 389
+  expect = "        end"
+  where = "after"
+  tag = "P_Detection@ppos"
+  vars = ["a", "p_pos", "FPTp", "chkvar"]
+
+  [[file.site]]
+  line = 419
+  expect = "FPT(end,3)=FPT(end,7)-medproff;"
+  where = "after"
+  tag = "P_Detection@exit"
+
+  # Inside the subfunction. `caller` here is search_p's own workspace, which is
+  # exactly what we want.
+  [[file.site]]
+  line = 475
+  expect = "end"
+  where = "after"
+  tag = "search_p@exit"
+  vars = ["p", "wt_max", "p_width", "take_wt_max", "samplerate"]

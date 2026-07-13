@@ -1,0 +1,200 @@
+# The test corpus SPEC. Hand-written; this is the file humans review.
+#
+# `fetch_corpus.py --freeze` resolves it against PhysioNet's own RECORDS
+# manifests and writes tools/corpus.lock.toml -- the concrete record IDs plus a
+# SHA-256 per file. That two-file split is the honest answer to the chicken-
+# and-egg: you cannot hand-pin a hash you have not downloaded, and nobody can
+# meaningfully review 600 hashes. So intent lives here, evidence lives there.
+#
+# Every `must` record exists to hit a SPECIFIC branch of ECGdeli's decision
+# cascades (PORTING-PLAN §6.2). The `why` is not documentation -- it is the
+# reason the record is in the corpus at all, and if a branch has no record, the
+# coverage gate has nothing to stand on.
+#
+# All eight databases are open-access (ODC-BY 1.0 / CC-BY 4.0): no credentialing,
+# attribution required, redistribution permitted. tests/ATTRIBUTION.md is
+# generated from the citation fields below.
+
+[meta]
+schema = 1
+
+# ---------------------------------------------------------------------------
+# 500 Hz -- THE decimate(r=1) LANDMINE RATE. QRS_Detection computes
+# r = floor(fs/400), so every 500 Hz record hits r == 1, where MATLAB's
+# decimate is an exact passthrough and scipy's silently filters.
+# ---------------------------------------------------------------------------
+# NOTE on pn_dir: PhysioNet's RECORDS manifest lists paths relative to the
+# DATABASE ROOT, so pn_dir must BE that root. Putting a subdirectory here makes
+# every sampled record resolve to a doubled path (.../records500/00000/records500/
+# 21000/...), while the hand-written `must` entries still work -- which is exactly
+# how the bug hides. `record_prefix` filters the manifest instead.
+
+[db.ptbxl]
+pn_dir = "ptb-xl/1.0.3"
+record_prefix = "records500/"           # RECORDS also lists records100/ at 100 Hz
+fs = 500
+window = [0, 5000]                      # 10 s; PTB-XL records are 10 s natively
+license = "CC-BY-4.0"
+citation = "Wagner P. et al. PTB-XL, a large publicly available ECG dataset. Sci Data 7:154 (2020)."
+sample = 60                             # deterministic stride over RECORDS
+[[db.ptbxl.must]]
+id = "records500/00000/00001_hr"
+why = "NORM, 12-lead @500 Hz: the baseline decimate(r=1) path"
+[[db.ptbxl.must]]
+id = "records500/00000/00008_hr"
+why = "second 500 Hz record; aVR gives R_type=-1 and T_type<0 for free"
+
+[db.ludb]
+pn_dir = "ludb/1.0.1"
+record_prefix = "data/"
+fs = 500
+window = [0, 5000]
+license = "CC-BY-4.0"
+citation = "Kalyakulina A. et al. LUDB: a new open-access validation set. IEEE Access 8 (2020)."
+sample = 40                             # cardiologist P/QRS/T delineation, per lead
+[[db.ludb.must]]
+id = "data/1"
+why = "12-lead expert delineation ground truth -- the Stage-10 clinical gate"
+
+# ---------------------------------------------------------------------------
+# 250 Hz -- a different wavelet level (x = 3), and the classic benchmark.
+# ---------------------------------------------------------------------------
+[db.qtdb]
+pn_dir = "qtdb"
+fs = 250
+window = [0, 2500]
+license = "ODC-BY-1.0"
+citation = "Laguna P. et al. A database for evaluation of algorithms for measurement of QT and other waveform intervals. Comput Cardiol 24 (1997)."
+sample = 35
+[[db.qtdb.must]]
+id = "sel100"
+why = "manual expert P/QRS/T boundaries; wavelet level x=3 branch"
+
+[db.edb]
+pn_dir = "edb"
+fs = 250
+window = [0, 2500]
+license = "ODC-BY-1.0"
+citation = "Taddei A. et al. The European ST-T Database. Eur Heart J 13 (1992)."
+sample = 18
+[[db.edb.must]]
+id = "e0103"
+why = "ST shift and T-morphology change -> the T_type polarity vote and the biphasic-T cascade"
+
+# ---------------------------------------------------------------------------
+# 360 Hz -- BELOW the 400 Hz decimation threshold, so no decimation at all.
+# A distinct code path, and the arrhythmia source.
+# ---------------------------------------------------------------------------
+[db.mitdb]
+pn_dir = "mitdb"
+fs = 360
+window = [0, 3600]
+license = "ODC-BY-1.0"
+citation = "Moody GB, Mark RG. The impact of the MIT-BIH Arrhythmia Database. IEEE Eng Med Biol 20(3) (2001)."
+sample = 12
+[[db.mitdb.must]]
+id = "106"
+why = "frequent PVCs -> Check_Small_RR and the Poincare normal-beat rejection"
+[[db.mitdb.must]]
+id = "119"
+why = "bigeminy -> the rhythmically-normal-beat selection collapses"
+[[db.mitdb.must]]
+id = "203"
+why = "AF with aberrant beats -> P_Detection degenerate (absent/flat P)"
+[[db.mitdb.must]]
+id = "208"
+why = "dense PVCs"
+[[db.mitdb.must]]
+id = "221"
+why = "atrial fibrillation -> no P wave to find"
+[[db.mitdb.must]]
+id = "231"
+why = "AV block with long pauses -> the RR >= 1.9x min-RR 'isolated beat' T window"
+[[db.mitdb.must]]
+id = "232"
+why = "long pauses / SA block"
+[[db.mitdb.must]]
+id = "233"
+why = "PVCs plus a fast underlying rhythm"
+
+[db.nstdb]
+pn_dir = "nstdb"
+fs = 360
+window = [0, 3600]
+license = "ODC-BY-1.0"
+citation = "Moody GB, Muldrow WE, Mark RG. A noise stress test for arrhythmia detectors. Comput Cardiol 11 (1984)."
+sample = 6
+[[db.nstdb.must]]
+id = "118e06"
+why = "calibrated EM/MA/BW noise -> filtering robustness and baseline wander"
+
+# ---------------------------------------------------------------------------
+# 257 Hz -- a deliberately AWKWARD rate. Odd-fs window arithmetic is exactly
+# where MATLAB's half-away-from-zero rounding diverges from numpy's banker's.
+# ---------------------------------------------------------------------------
+[db.incartdb]
+pn_dir = "incartdb"
+fs = 257
+window = [0, 2570]
+license = "ODC-BY-1.0"
+citation = "St Petersburg INCART 12-lead Arrhythmia Database. PhysioNet."
+sample = 14
+[[db.incartdb.must]]
+id = "I01"
+why = "12-lead @257 Hz -- odd-fs rounding; the mround bug surface"
+
+# ---------------------------------------------------------------------------
+# 1000 Hz -- the rate of ECGdeli's own bundled example.
+# ---------------------------------------------------------------------------
+[db.ptbdb]
+pn_dir = "ptbdb"
+fs = 1000
+window = [0, 10000]
+license = "ODC-BY-1.0"
+citation = "Bousseljot R. et al. Nutzung der EKG-Signaldatenbank CARDIODAT der PTB. Biomed Technik 40(S1) (1995)."
+sample = 15
+records_from = "RECORDS"                # 'patientNNN/sXXXXlre' paths
+[[db.ptbdb.must]]
+id = "patient104/s0306lre"
+why = "PTB @1000 Hz, the source database of ECGdeli's own example record"
+
+# ---------------------------------------------------------------------------
+# Full-length records, DELIBERATELY not windowed.
+#
+# Two branches are reachable ONLY on long signals:
+#   * QRS_Detection's 4 s block loop (n2 > 0)
+#   * P_Detection's 50-beat template rollover (:267, numberit > 1)
+# and B18 -- p(i,1) where p_pos(i,1) is meant, which only bites for blocks AFTER
+# the first -- is untestable without one. A corpus of nothing but 10 s windows
+# would look complete and silently never reach them.
+# ---------------------------------------------------------------------------
+[full_length]
+[[full_length.record]]
+db = "mitdb"
+id = "100"
+why = "30 min @360 Hz: the 4 s block loop and the >50-beat P template rollover (B18)"
+[[full_length.record]]
+db = "ptbdb"
+id = "patient104/s0306lre"
+why = "~2 min @1000 Hz, 15-lead: long-record path at the example's own rate"
+
+# ---------------------------------------------------------------------------
+# Synthetic edge cases. Generated locally, deterministically -- no download.
+# These reach the branches no real recording will.
+# ---------------------------------------------------------------------------
+[synthetic]
+[[synthetic.case]]
+id = "flat_lead"
+why = "all(abs(signal)<eps) -> QRS_Detection's early return with an empty FPT"
+[[synthetic.case]]
+id = "short_3s"
+why = "B7: signals under 4 s give n2=-1 and rms_Dx_base is never preallocated -> throws"
+[[synthetic.case]]
+id = "resampled_200hz"
+why = "B15: below 224 Hz the hardcoded Dx(...,5) exceeds the wavelet level count -> throws"
+[[synthetic.case]]
+id = "single_beat"
+why = "B3 / the one-beat FPT guards"
+[[synthetic.case]]
+id = "two_beat"
+why = "B3 / the two-beat FPT guards"
