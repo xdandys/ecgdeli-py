@@ -71,6 +71,7 @@ committed under `tests/goldens/crash/`.
 | B26 | `QRS_Detection.m:428` vs `Check_R_Peaks_Multi.m:237` | `donoff` is 25 ms in one and 20 ms in the other; **both comments say 20 ms**. | open |
 | **B27** | `Get_P_Morphology.m:58,226` | **NEW.** Both `designfilt` calls hardcode `'SampleRate', 1000`, ignoring the `samplerate` argument entirely. Same class as B25. | open |
 | **B28** | `Annotate_ExampleECG.m:102,110` | **NEW.** The example extracts `FPT_Cell{3,1}` and plots `ecg_filtered_isoline(:,3)` — that is **lead 3**, while the variable is named `FPT_LeadI` and the comment says Lead I. Not a library bug, but a landmine in Stage 12's "reproduce the example's figures" gate. | open |
+| **B29** | `ECG_High_Filter.m:105` | **NEW (Stage 2).** The Butterworth branch is guarded by `if case_var==1 \|\| case_var==3` — case 1 is **Smooth**, case 3 is Butterworth. So asking for the `'Smooth'` high-pass silently gets you a **Butterworth** one: ECGdeli has no smooth high-pass, and the dispatch accepts the word then ignores it. `ECG_Low_Filter` has a real three-way `switch`, which is what makes this look like an omission rather than a design. **Measured: `max\|hp_S − hp_B\| = 0.000e+00` at all five sample rates.** Consequence: `ECG_High_Low_Filter(…,'S')` is a *hybrid* — Butterworth HP + genuinely smoothed LP — and nothing in the source says so. | replicated |
 
 ---
 
@@ -118,6 +119,43 @@ the two differ by a sample on most beats, because `Sync_Beats` votes across
 channels. In a port whose register is largely off-by-ones, a wrong reference
 value in the gate is the most expensive kind of error available.
 
+### B29 has no fix behind the flag, deliberately
+
+`set_fidelity("fixed")` is **identical** to `strict_matlab` for B29, which is the only
+entry in this register where that is true on purpose.
+
+The obvious "fix" is to give the high-pass a real smooth branch — a delta minus a moving
+average, mirroring the way the Gauss branch is a delta minus a Gaussian. But there is no
+ground truth for what ECGdeli's smooth high-pass *should* be, because it never existed:
+no golden can be generated for it, from any MATLAB, ever. Shipping it would put the only
+unvalidatable branch in the port inside its hottest code path, guarded by a flag whose
+entire purpose is to be *better*, not merely different.
+
+Revisit only if Stage 10's clinical metrics (§6.5) give a reason to.
+
+### Stage-2 goldens were not self-consistent — `y_golden ≠ f(x_golden)`
+
+`gen_filter_goldens.m` ran all six functions on the **full 10 s × 12-lead** signal, then
+sliced lead 1 / first 5 s out of *both* the input and the output to make Tier 1.
+
+That is valid only for a pointwise operation, and **none of these six are**:
+`Isoline_Correction` subtracts the mode of a histogram taken over the *whole* signal. So the
+committed goldens shipped `x_5s` alongside `f(x_full)`.
+
+Measured at 1000 Hz: the stored `iso_offset` is `−0.024811` — the mode of the full 10 s lead —
+while the true offset of the 5 s slice shipped as `x` is `−0.039892`. Every one of the six
+functions inherits the error, because they all end in `Isoline_Correction`.
+
+**A correct port fails these goldens by about one bin width.** That is the expensive kind of
+defect: it does not look like a broken golden, it looks like a broken port, and the natural
+response is to go hunting for an off-by-one that isn't there.
+
+Fixed by filtering the *sliced* input, and pinned by
+`test_the_golden_is_self_consistent`, which recomputes one output and compares. The same
+MATLAB run banked the branches that had no golden at all and, after 2026-08-03, never could:
+`overlap == 1`, a dead/constant lead through `Isoline_Correction`, the row-vector
+`transposeflag` path, the above-Nyquist clamp, and the four Butterworth SOS matrices.
+
 ### §6.3 snippet budget — the arithmetic was 2× low
 
 A 5 s × 12-lead @ 500 Hz int16 snippet is `5000 × 12 × 2 B` = **120 KB**, not the
@@ -140,7 +178,7 @@ a golden, and a test. Every delta below was measured against
 | `mround` | ties away from zero; signed zero preserved | exact |
 | `mquantile` | Hazen plotting positions; NaN **omitted**; clamped at the extremes | exact |
 | `mstd` / `mvar` | `ddof=1`; **0, silently**, for a single sample (NumPy: NaN + `RuntimeWarning`) | exact |
-| `mhist` | right-closed `(a,b]` bins; returns **centres**; degenerate branch for a constant lead | exact |
+| `mhist` | right-closed `(a,b]` bins; **edges built first, centres derived from them** (see below); returns **centres**; degenerate branch for a constant lead | exact |
 | `mconv_same` | `'same'` offset is `len(h)//2`, not `(len(h)-1)//2` | exact |
 | `mfindpeaks` | plateau → **first** index (SciPy: midpoint); 1-based; endpoints never peak | exact |
 | `mdecimate` | `r==1` passthrough; **phase offset `nbeg`** (E6) | 1.1e-11 |
@@ -176,6 +214,83 @@ slice is right in 6 of 12 cases and wrong by ~0.3 in the other 6. A golden testi
 `nd=1000, r=3` would have certified the bug. All 12 are now pinned
 (`mdecimate.npz::dec_<nd>_<r>`), plus MATLAB's own pre-downsample filtered signal
 (`filt_<nd>_<r>`) so a future mismatch bisects into "wrong filter" vs "wrong phase".
+
+### E10 — `mhist` built its bin edges the wrong way round (a Stage-1 bug, found in Stage 2)
+
+`hist.m` computes the **edges** and derives the centres from them:
+
+```
+xx = miny + binwidth*(0:nbins);      % edges
+x  = xx(1:end-1) + binwidth/2;       % centres
+```
+
+Stage 1's `mhist` did it backwards — centres first, then `edges = centers[:-1] + width/2`.
+Algebraically identical; **not bit-identical**, by one ULP.
+
+That is ignorable right up until the input is **quantised**, when samples sit exactly on an
+edge in their thousands and the ULP decides which bin each one lands in. It is therefore a
+*quantisation* bug, not a sample-rate bug, and it lands on real records at **every** rate:
+
+| fixture | misbinned samples (centres-first vs MATLAB) |
+|---|---|
+| bundled 12-lead PTB @ **1000 Hz**, 1024 bins | **1618** |
+| PTB-XL snippet @ **500 Hz**, lead 6 | **86** |
+| QTDB snippet @ **250 Hz**, lead 1 | **10** |
+| the same record resampled to 250 / 257 / 360 / 500 Hz | **0** |
+
+The last row is why Stage 1 shipped it green, and it is the lesson worth keeping: four of the
+five filtering goldens are **resampled** in MATLAB, and resampling smooths the ADC quanta
+away. The fixture had a property the real data does not, so the suite tested a signal nobody
+will ever feed it. Stage 1's own `mhist` goldens are small integer vectors and constants —
+they cannot see this at all, and both constructions pass them.
+
+Whether the misbinning does visible harm is then luck. Usually the argmax does not move and
+the offset is right to an ULP. **Sometimes it does:** on the bundled record at 1000 Hz, lead
+10, 512 bins, the mode shifts one bin and `Isoline_Correction` returns `0.601` where MATLAB
+returns `0.598` — a **3e-3 DC error across the entire lead**, with no NaN and no warning.
+
+`Isoline_Correction` runs at the tail of every filter in the toolbox, so this was systemic.
+Fixed in `compat.py`; the corrected construction reproduces every pre-existing `mhist` golden
+exactly (and tightens the n=7 centres from 1.78e-15 to 0.0), plus `iso_freq` bit-exactly on
+all five rates × 12 leads. Guarded by `test_mhist_builds_the_edges_first` and
+`test_centres_first_histogram_would_be_wrong`.
+
+### E9 — `zp2sos` and `zpk2sos` factor an odd-order low-pass differently
+
+MATLAB's `zp2sos` and SciPy's `zpk2sos` **do not agree** on the 3rd-order Butterworth
+low-pass ECGdeli builds. They factor the same transfer function and disagree on how to split
+it between the two sections:
+
+| section | MATLAB `zp2sos` | SciPy `pairing='nearest'` (the default) |
+|---|---|---|
+| real pole | one zero, `b = [k, k, 0]` | two zeros, `b = [k, 2k, k]` |
+| complex pair | two zeros, `b = [1, 2, 1]` | one zero, `b = [1, 1, 0]` |
+
+`pairing='keep_odd'` reproduces MATLAB **bit-exactly (2.2e-16)** at every sample rate. The
+**high**-pass comes out identical under either pairing — which is exactly how this hides:
+check one filter, conclude SciPy agrees with MATLAB, ship a differently-factored low-pass.
+PORTING-PLAN §2 asserted the two were identical "for every filter ECGdeli uses"; it was
+checked on the high-pass.
+
+**On the blast radius, be precise — the intuitive answer is wrong.** The re-association would
+be harmless if the cascade were applied whole. It is not: `filtfilt` runs **per section**, and
+its pad length comes from that section's own trailing-zero-stripped order (E7), so SciPy's
+full-width first numerator takes `padlen` from 3 to 6. That changes the **edge transients**,
+and nothing else. So:
+
+| `filtfilt` applied to… | max abs error, naive vs MATLAB pairing |
+|---|---|
+| a **bare** signal | **7.8e-05 – 3.6e-03** (goldens' record) / up to **1.1e-01** (`compat/mfiltfilt` fixture) |
+| a signal inside **`ECG_Low_Filter`** | **~1e-15** |
+
+Every filter in `Filtering/` replicates each edge for **ten seconds** before filtering
+(`ECG_High_Filter.m:87-95`), so the transient forms in flat padding and the two pairings
+converge. **Within Stage 2, SciPy's default would have passed every golden.**
+
+E9 is therefore *latent here and lethal one call site away* — any future stage that designs a
+Butterworth and `filtfilt`s it without ECGdeli's extension. `keep_odd` is used because it is
+right, not because Stage 2 can feel it, and `test_sos_matches_matlab_zp2sos` pins the four
+coefficient matrices directly so the guarantee does not rest on an output that masks them.
 
 ### E7 — `filtfilt`'s pad length strips trailing zeros
 

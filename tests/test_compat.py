@@ -153,6 +153,32 @@ def test_mhist(golden) -> None:  # type: ignore[no-untyped-def]
     np.testing.assert_allclose(centers, g["c_edge"].ravel(), rtol=RTOL, atol=ATOL)
 
 
+@pytest.mark.parametrize("fs", [250, 257, 360, 500, 1000])
+def test_mhist_builds_the_edges_first(golden, fs: int) -> None:  # type: ignore[no-untyped-def]
+    """hist.m derives the CENTRES from the EDGES. Doing it the other way round is a bug.
+
+    ``xx = miny + binwidth*(0:nbins)`` and then ``x = xx(1:end-1) + binwidth/2``. Computing
+    the centres first and recovering the edges as ``centers[:-1] + width/2`` is algebraically
+    identical and differs by an ULP -- and on *quantised* input, where samples sit exactly on
+    edges, that ULP decides the bin.
+
+    Stage 1 shipped the centres-first version and this suite was green, because every case
+    above is a small integer vector or a constant. It took the real 12-lead record, at 1024
+    bins, to show it: 1618 misbinned samples, and on lead 10 at 512 bins a mode that moves a
+    whole bin and hands Isoline_Correction a 3e-3 DC error.
+
+    The filtering goldens are the ground truth for the counts, so this asserts against them:
+    a primitive whose only tests are toys is a primitive with no tests.
+    """
+    g = golden(f"filtering/filtering_{fs}hz")
+    x = g["x"].ravel().astype(float)
+    n = min(2**10, x.size)
+
+    counts, centers = compat.mhist(x, n)
+    np.testing.assert_array_equal(counts, g["iso_freq"].ravel(), err_msg=f"hist counts @{fs}Hz")
+    np.testing.assert_allclose(centers, g["iso_bins"].ravel(), rtol=RTOL, atol=ATOL)
+
+
 @pytest.mark.parametrize(
     ("vec", "nbins", "counts", "centers"),
     [("flat", 6, "n_flat", "c_flat"), ("flat_neg", 5, "n_flat_neg", "c_flat_neg")],

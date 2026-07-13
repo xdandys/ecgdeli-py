@@ -265,7 +265,7 @@ def mnanmean(x: npt.ArrayLike) -> float:
 def mhist(v: npt.ArrayLike, n: int) -> tuple[Idx, F64]:
     """Legacy MATLAB ``hist(v, n)`` -> ``(counts, centers)``. ``Isoline_Correction.m:75``.
 
-    Two things NumPy gets wrong.
+    Three things NumPy gets wrong.
 
     **Right-closed bins.** MATLAB's bins are ``(a, b]``, so a value sitting exactly on an
     edge falls into the **lower** bin. ``np.histogram`` is left-closed ``[a, b)`` and sends
@@ -273,6 +273,30 @@ def mhist(v: npt.ArrayLike, n: int) -> tuple[Idx, F64]:
     (MATLAB implements this as ``histc`` against edges nudged up by one ULP; searching the
     un-nudged edges with ``side="left"`` is exactly equivalent, since no double exists
     strictly between ``e`` and ``e + ulp(e)``.)
+
+    **The edges come first; the centres are derived from them.** ``hist.m`` computes
+    ``xx = miny + binwidth*(0:nbins)`` and only then ``x = xx(1:end-1) + binwidth/2``.
+    Building the centres first and recovering the edges as ``centers[:-1] + width/2`` is
+    algebraically identical and **not bit-identical** -- the two differ by an ULP. That
+    sounds ignorable, and is, until the input is *quantised*: then samples sit exactly on an
+    edge in their thousands, and one ULP decides which bin each of them falls into.
+
+    It is a quantisation bug, not a sample-rate bug, so it lands on **real records at every
+    rate** -- measured on the committed snippets, the centres-first construction misbins 86
+    samples in one PTB-XL lead at 500 Hz and 10 in a QTDB lead at 250 Hz. It is invisible in
+    most of the filtering goldens only because four of their five rates were *resampled* in
+    MATLAB, and resampling smooths the quanta away. That is a property of the test fixture,
+    not of the data anyone will actually feed this.
+
+    Whether it does visible harm is then down to luck, which is the part worth being scared
+    of. Usually the misbinned samples do not move the *argmax*, and the offset comes out
+    right to an ULP. Sometimes they do: on the bundled 12-lead record at 1000 Hz, lead 10,
+    512 bins, the mode shifts one bin and ``Isoline_Correction`` returns 0.601 instead of
+    0.598 -- a **3e-3 DC error on the whole lead**, silently, with no NaN and no warning.
+
+    The mode is the value callers use: ``Isoline_Correction`` takes the modal bin's centre as
+    the isoline offset and subtracts it, and it runs at the tail of every filter in the
+    toolbox.
 
     **Constant input.** A dead lead makes ``max == min``, and the bin width would be zero.
     ``hist.m`` instead widens the range so the constant lands exactly on a bin *centre* --
@@ -289,8 +313,9 @@ def mhist(v: npt.ArrayLike, n: int) -> tuple[Idx, F64]:
         hi = hi + np.ceil(n / 2) - 0.5
 
     width = (hi - lo) / n
-    centers: F64 = lo + width * (np.arange(n, dtype=np.float64) + 0.5)
-    edges = centers[:-1] + width / 2.0
+    k = np.arange(n, dtype=np.float64)
+    edges = lo + width * k[1:]
+    centers: F64 = (lo + width * k) + width / 2.0
     binned = np.searchsorted(edges, y, side="left")
     counts: Idx = np.bincount(binned, minlength=n).astype(np.intp)
     return counts, centers

@@ -1,6 +1,6 @@
 # ECGdeli → Python: Staged Porting Plan
 
-**Status:** in progress — Stages 0–1 complete (see §0 Progress log)
+**Status:** in progress — Stages 0–2 complete (see §0 Progress log)
 **Target:** `ecgdeli-py` — a faithful, numerically validated Python port of [ECGdeli](https://github.com/KIT-IBT/ECGdeli) (KIT-IBT), MATLAB ECG delineation toolbox.
 **Source of truth:** `porting/original/` (git submodule), ~4,800 LOC of MATLAB across 26 files.
 
@@ -19,7 +19,7 @@ Also update, in the same pass:
 |---|---|---|---|---|
 | **0** — Project skeleton & MATLAB golden harness | ✅ **DONE** | 2026-07-13 | `6871794` | Gate green: `make ci`, `make corpus` (SHA-256 verified), `make goldens`. All three harness gates (**G-instr-1/2/3**) pass — the instrumented MATLAB tree is proven insert-only, inert, and self-resolving. Banked while the license lives: compat primitives, both `designfilt` FIR tap vectors, crash-path `MException`s, filtering goldens. Surfaced errata **E1–E5** and bugs **B27–B28**. |
 | **1** — `compat.py` ★ | ✅ **DONE** | 2026-07-13 | `bd11907` | Gate green: `make ci` (ruff, `mypy --strict`, 109 tests). All **16** banked primitives implemented and golden-tested — the plan's 13 plus `mpadarray`, `mpca_mahal`, `msmooth`/`mpchip`, so Stages 2/8/11 need no compat detour. Surfaced errata **E6** (`decimate` phase offset) and **E7** (`filtfilt` trailing-zero strip) — both would have silently corrupted the port. Closed 11 golden gaps while the licence lives, incl. **`findpeaks`-with-options** (the un-retired twin of the `designfilt` risk). The Stage-1 lint gate is live and self-tested. |
-| **2** — `filtering/` | ⬜ not started | — | — | Next up. Compat is complete for it: `mfiltfilt_sos`, `mhist`, `mconv_same`, `fspecial_gaussian`, `msmooth`, `mpchip` are all golden-tested. |
+| **2** — `filtering/` | ✅ **DONE** | 2026-07-13 | — | Gate green: all six functions × 3 branches × fs ∈ {250, 257, 360, 500, 1000} × **12 leads**, worst residual **7.0e-13** — inside the standard tolerance, so **no deviation needed**. Found **B29** (ECGdeli has no smooth high-pass), **E9** (`zpk2sos` ≠ `zp2sos` for the low-pass), **E10** (a `compat.mhist` bug that Stage 1's goldens structurally could not see), and a **defect in the Stage-0 goldens themselves** (`y ≠ f(x)` — a correct port failed them). Goldens repaired and re-banked while the licence lives, now 42 arrays/rate incl. the `overlap=1`, dead-lead, row-vector, Nyquist-clamp and SOS branches. |
 | **3** — FPT model + adapter + pure helpers ★ | ⬜ not started | — | — | — |
 | **4** — `QRS_Detection` + `Check_R_Peaks_Multi` ★ | ⬜ not started | — | — | — |
 | **5** — `Sync_Beats` + `Sync_Channels` + QRS end-to-end | ⬜ not started | — | — | — |
@@ -62,7 +62,7 @@ Before planning, the riskiest numerical assumptions were tested against the loca
 | Question | Result | Consequence |
 |---|---|---|
 | Can Python reproduce `Isoline_Correction`? | **max\|Δ\| = 2.2e-16** | ✅ Exact. Requires a hand-rolled `matlab_hist` (right-closed bins; `np.histogram` is left-closed). |
-| Can Python reproduce the full `ECG_High_Low_Filter` cascade (butter→zp2sos→per-section filtfilt→isoline, ×2)? | **max\|Δ\| = 8.9e-13** on the real 12-lead record (signal RMS 0.139) | ✅ The filtering foundation is bit-close. `scipy.signal.zpk2sos` produces the **identical section ordering and coefficients** as MATLAB `zp2sos` for every filter ECGdeli uses. `filtfilt` needs `padtype='odd', padlen=3*(max(len(b),len(a))-1)` — **where the lengths are taken with trailing zeros stripped. See Erratum E6/E7: omitting the strip costs ~1e-1, not 1e-13.** |
+| Can Python reproduce the full `ECG_High_Low_Filter` cascade (butter→zp2sos→per-section filtfilt→isoline, ×2)? | **max\|Δ\| = 8.9e-13** on the real 12-lead record (signal RMS 0.139) | ✅ The filtering foundation is bit-close. ~~`scipy.signal.zpk2sos` produces the **identical section ordering and coefficients** as MATLAB `zp2sos` for every filter ECGdeli uses.~~ **FALSE for the low-pass — see Erratum E9.** SciPy's default pairing splits the zeros differently; use `pairing='keep_odd'`. `filtfilt` needs `padtype='odd', padlen=3*(max(len(b),len(a))-1)` — **where the lengths are taken with trailing zeros stripped. See Erratum E6/E7: omitting the strip costs ~1e-1, not 1e-13.** |
 | Can `pywt` reproduce MATLAB's bidirectional Haar SWT detail `Dx` (the heart of QRS detection)? | **max\|Δ\| = 6.2e-15** | ✅ Exact. Recipe: `pywt.swt(x, wav, level=L, trim_approx=False, norm=False)`, which returns **coarsest-first** — MATLAB's `swd(k,:)` is `coeffs[L-k][1]`. |
 | `decimate(x, 1)` — does MATLAB filter? | **MATLAB: exact passthrough (Δ = 0). scipy: filters (Δ = 1.1e-2).** | ⚠️ **Landmine.** `QRS_Detection` computes `r = floor(fs/400)`, so **every 500 Hz record hits `r == 1`**. `scipy.signal.decimate(x,1)` corrupts the signal. Must special-case `r == 1 → return x`. |
 | `decimate(x, r)` for `r > 1` — which samples are kept? | **Not `y[::r]`.** MATLAB starts at `nbeg = r - (r·ceil(nd/r) - nd)` — a **length-dependent** phase offset. | ⚠️ **The second landmine, and the worse one — see Erratum E6.** `fs = 1000` → `r = 2` → `nbeg = 2`, so the naive slice shifts **every R peak by one sample**. `nbeg` is 1 for some `(nd, r)` pairs, so the naive slice is *intermittently* correct and the bug hides. |
@@ -344,14 +344,24 @@ The D4 guard (**`_matlab/` may not import `fpt.py`**) is live and green, and sta
 
 ---
 
-### Stage 2 — `filtering/`
+### Stage 2 — `filtering/` ✅ DONE (2026-07-13)
 `Isoline_Correction`, `ECG_High_Filter`, `ECG_Low_Filter`, `ECG_High_Low_Filter`, `ECG_Baseline_Removal`, `Notch_Filter`.
 
 All three filter branches (`Butterworth` / `Gauss` / `Smooth`) — only `'B'` is on the hot path, but D2 says port everything. `smooth` is Curve Fitting Toolbox (moving average, hand-roll). `ECG_Baseline_Removal` uses `pchip` → `scipy.interpolate.PchipInterpolator`. `Notch_Filter` is FFT-domain and uses `fspecial`.
 
-**Already de-risked:** the Butterworth path is proven to 8.9e-13 and `Isoline_Correction` to 2.2e-16 (§2).
+**Gate — green.** All six functions match the goldens on the **12-lead** record at `rtol=1e-9`, for the Butterworth, Gauss and Smooth branches, at fs ∈ {250, **257**, 360, 500, 1000}. Worst residual **7.0e-13** (Butterworth cascade), which is inside the project's standard `atol=1e-12` — **Stage 2 needs no tolerance deviation**, unlike Stage 1.
 
-**Gate:** all six functions match goldens on the 12-lead record at `rtol=1e-9`, for the Butterworth, Gauss and Smooth branches, at fs ∈ {250, 360, 500, 1000}.
+Four things the plan did not anticipate, each measured and each now pinned by a tripwire test:
+
+- **B29** — `ECG_High_Filter`'s `'Smooth'` branch **silently runs Butterworth** (`if case_var==1 || case_var==3`). ECGdeli has no smooth high-pass; the dispatch accepts the word and ignores it. Measured `max|hp_S − hp_B| = 0.0` at all five rates. Replicated, with no `fixed`-mode fix — inventing a smooth high-pass would put the port's only unvalidatable branch in its hottest path.
+- **E9** — SciPy's `zpk2sos` **does not** reproduce MATLAB's `zp2sos` for the low-pass (§2's claim was checked on the high-pass, which happens to agree). Use `pairing='keep_odd'`. Latent *inside* these filters — the 10 s edge extension absorbs it — and worth up to 1e-1 on any unpadded `filtfilt`, which is a live hazard for later stages.
+- **E10** — `compat.mhist` built its bin edges from the centres instead of the other way round: a **Stage-1 bug**, systemic (every filter ends in `Isoline_Correction`), and structurally invisible to Stage 1's goldens.
+- **The Stage-0 filtering goldens were themselves broken** — `y_golden ≠ f(x_golden)`, so a *correct* port failed them. Repaired and re-banked.
+
+**The two lessons worth carrying into Stage 3+:**
+
+1. **A golden must satisfy `y == f(x)` for the `x` it ships.** Slicing an input after filtering it is only valid for pointwise operations, and almost nothing here is pointwise. `test_the_golden_is_self_consistent` is now the cheapest test in the suite and the one that would have saved the most time.
+2. **Resampled fixtures are not real data.** Four of the five filtering rates are produced by MATLAB `resample`, which smooths away the ADC quantisation that E10 depends on. A green suite built only on resampled signals says nothing about the records users will actually pass in. Where a stage's behaviour can turn on quantisation, test against the **snippets** (native, un-resampled) too.
 
 ---
 
@@ -565,6 +575,9 @@ Found while building the Stage-0 harness; each verified against MATLAB R2026a on
 | **E6** | **`decimate` does not sample at phase 0, and §2's table missed it.** §2 caught the `r == 1` landmine but assumed `r > 1` keeps `y(1:r:end)`. It does not: `decimate.m` computes `nbeg = r - (r*ceil(nd/r) - nd)` and keeps `y(nbeg:r:nd)` — a start offset that depends on the signal **length**. `fs = 1000` gives `r = 2`, where `nbeg = 2`, so the naive slice shifts **every R peak by one sample** — exactly the failure Stage 4's gate cannot diagnose. Worse, `nbeg` is 1 for *some* `(nd, r)` pairs, so the naive slice is intermittently correct (6 of 12 measured pairs) and the bug hides. Now pinned across `nd ∈ {999,1000,1001} × r ∈ {1..4}`. |
 | **E7** | **§2's `filtfilt` recipe is incomplete.** It gives `padlen = 3*(max(len(b),len(a))-1)` but omits that MATLAB computes the order with **trailing zeros stripped**. `zp2sos` renders an odd-order filter's first section as a first-order one zero-padded to biquad width, and every Butterworth in ECGdeli is order 3 — so it gets `3*(2-1)=3`, not `3*(3-1)=6`. Without the strip the error is **~1e-1** on every filtered signal in the toolbox; with it, 2.2e-12. |
 | **E8** | **The even-kernel `conv 'same'` trap fires at fs = 257 as well as fs = 500.** §2 and Stage 8 name only fs=500. The P_Detection low-pass kernel is `round(8·sigma)` taps, which is **22 at 257 Hz** and 42 at 500 Hz — both even. INCART (257 Hz) is in the corpus, so the one-sample shift is live there too. |
+| **E9** | **§2's `zpk2sos` claim is false for the low-pass.** MATLAB `zp2sos` and SciPy `zpk2sos` factor a 3rd-order Butterworth **low**-pass differently — MATLAB gives the real-pole section one zero, SciPy's default `pairing='nearest'` gives it two. `pairing='keep_odd'` matches bit-exactly (2.2e-16). The **high**-pass agrees under both, which is how the original check passed. Because `filtfilt` runs per section, the split also moves `padlen` from 3 to 6, so it perturbs the **edge transients** — worth **7.8e-05…1.1e-01** on a *bare* signal, but only **~1e-15** inside `ECG_Low_Filter`, whose 10 s edge extension absorbs it. **So Stage 2 could not have caught this from its outputs; the SOS matrices are now golden-pinned directly.** The hazard is live for any later stage that `filtfilt`s an unpadded signal. |
+| **E10** | **`compat.mhist` (Stage 1) built its bin edges from the centres; `hist.m` does the reverse.** `xx = miny + binwidth*(0:nbins)` first, centres derived from it. The two differ by one ULP — irrelevant on smooth data, decisive on **quantised** data, where samples sit exactly on edges. It misbins 1618 samples on the bundled 1000 Hz record and, on lead 10 at 512 bins, moves the histogram mode a whole bin → a **3e-3 DC error on the entire lead** from `Isoline_Correction`, silently. **It is a quantisation bug, not a rate bug**: real PTB-XL @500 Hz and QTDB @250 Hz snippets are hit too. Stage 1's goldens (small integer vectors, constants) and four of the five filtering goldens (**resampled**, hence smooth) structurally could not see it. Fixed in `compat.py`; strictly better on every pre-existing golden. |
+| **E11** | **The Stage-0 filtering goldens were not self-consistent.** `gen_filter_goldens.m` filtered the full 10 s × 12-lead signal, then sliced lead 1 / 5 s out of *both* input and output — valid only for a pointwise operation, and none of the six are (`Isoline_Correction`'s offset is a histogram mode over the whole signal). The committed goldens therefore shipped `x_5s` beside `f(x_full)`: **a correct port failed them by ~one bin width**, and the failure looks exactly like an off-by-one in the port. Repaired by slicing the input first; pinned forever by `test_the_golden_is_self_consistent`. |
 
 ## 11. Sequencing summary
 

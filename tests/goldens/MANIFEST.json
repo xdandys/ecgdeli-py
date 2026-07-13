@@ -158,34 +158,34 @@
       "sha256": "e8e8a715dfbc3b11d02cf9d7e78918e484281274e6fce20e3660f340ddde5742"
     },
     "filtering/filtering_1000hz.npz": {
-      "arrays": 25,
-      "bytes": 752711,
+      "arrays": 42,
+      "bytes": 930425,
       "committed": true,
-      "sha256": "c8cc44ae314d5c08b0e1d754b256440ce154a5c4820741046f44ba9bba834a90"
+      "sha256": "3640874dd65c0bfef1f37e4baf033e8c53582bfb2264a7a97f3488eb0ebc3329"
     },
     "filtering/filtering_250hz.npz": {
-      "arrays": 25,
-      "bytes": 215441,
+      "arrays": 42,
+      "bytes": 277521,
       "committed": true,
-      "sha256": "8224cbd6201870a10ab7ababb4fac650a3464706cc18b387ebef6732fd785ab3"
+      "sha256": "52b31cf24da63db3dd4d004f3e93421e2a5dbb5ace798f6e48e35bdec30197e4"
     },
     "filtering/filtering_257hz.npz": {
-      "arrays": 25,
-      "bytes": 219937,
+      "arrays": 42,
+      "bytes": 283396,
       "committed": true,
-      "sha256": "f2f2ccc77ed7d0612c01237a1a57f29c2dbbc3d4b0d2617e240629bc84ef8326"
+      "sha256": "2f00580cedab71f274f6f23f865cf73d075f1f21c5f68702184a0a9715397089"
     },
     "filtering/filtering_360hz.npz": {
-      "arrays": 25,
-      "bytes": 307583,
+      "arrays": 42,
+      "bytes": 391236,
       "committed": true,
-      "sha256": "928862b167cad655b20e4368d745db38754019e23a2160588221159846007a7b"
+      "sha256": "2505a8378d4e3e733f17e5864515f446dcc3e0a95b930b5c080507c088c79e50"
     },
     "filtering/filtering_500hz.npz": {
-      "arrays": 25,
-      "bytes": 424885,
+      "arrays": 42,
+      "bytes": 537712,
       "committed": true,
-      "sha256": "48228395bf20157a4f2614922488afbe304a031daaccec44d4a88e8ee093b506"
+      "sha256": "ffe3fa308d9a7bcc88dae089f1a7224742a9b2fa68d09231a45f66f30cdfcf0e"
     },
     "full/deep/example10s/filtered.npz": {
       "arrays": 3,
