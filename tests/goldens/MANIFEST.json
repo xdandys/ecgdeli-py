@@ -20,10 +20,10 @@
       "sha256": "ed06a46f6ca6c883d1bab2c164783d4b82b47b13c6ef37af6092d3f476b1b3cb"
     },
     "compat/mdecimate.npz": {
-      "arrays": 5,
-      "bytes": 12504,
+      "arrays": 32,
+      "bytes": 180740,
       "committed": true,
-      "sha256": "bb828bb9f01f0919115bb4885f3cbf05b396ad172abe29e9dca7c3efaeff2b55"
+      "sha256": "b0139a6733c5e890bc9ada12d4394fc744b998f1630f571bff6fc3ca2dde8179"
     },
     "compat/mfiltfilt.npz": {
       "arrays": 21,
@@ -32,22 +32,34 @@
       "sha256": "8de2e167ee1eb867285cb8a8208413de0037e233e9fbdaa5e647456f5db3d435"
     },
     "compat/mfindpeaks.npz": {
-      "arrays": 6,
-      "bytes": 1143,
+      "arrays": 9,
+      "bytes": 1703,
       "committed": true,
-      "sha256": "90d71b7b53128b190ce049774cd7ca5ff4f937fe6a09b1bb3c354c21540b7a88"
+      "sha256": "a3b26b86145cea6f33b2eff5c1260503d61439562da60849e0e01ef0f5fd261e"
+    },
+    "compat/mfindpeaks_prom.npz": {
+      "arrays": 16,
+      "bytes": 5259,
+      "committed": true,
+      "sha256": "4503693161037415748de2f02e4c04b1bba0a0954160cf8731c761da6e6d82c4"
     },
     "compat/mhist.npz": {
-      "arrays": 8,
-      "bytes": 1619,
+      "arrays": 14,
+      "bytes": 2796,
       "committed": true,
-      "sha256": "6482378a6a16c92ab851bf6bdbf677555b4d5f088c6bcb7e54105735a16264dd"
+      "sha256": "2fe3f37e7ae5ac8c529a97566ddf4ab6e8da44cb7bf15fba73ec3aafa28580ae"
+    },
+    "compat/mnanmean.npz": {
+      "arrays": 6,
+      "bytes": 1179,
+      "committed": true,
+      "sha256": "330dc8c12764bdbafd15cce354bcf59916b31eb977b7d296aaa10949263404fe"
     },
     "compat/mpadarray.npz": {
-      "arrays": 4,
-      "bytes": 833,
+      "arrays": 7,
+      "bytes": 1442,
       "committed": true,
-      "sha256": "4411f694e44174c0bde4e0718f3065a20e34eec1c3fc53a97c09f2d8c898bc45"
+      "sha256": "ab3a33e84a81aa63e0ec7ca8997335ef454a2dc09b1c1f4d7b8bbf1eb067ac77"
     },
     "compat/mpca_mahal.npz": {
       "arrays": 5,
@@ -68,16 +80,16 @@
       "sha256": "cd8b8ca475774432d7e13ccdf37e6a5ef0f1bc88b6da65e43d166989fce0400b"
     },
     "compat/msmooth_pchip.npz": {
-      "arrays": 7,
-      "bytes": 1607,
+      "arrays": 10,
+      "bytes": 2383,
       "committed": true,
-      "sha256": "1f362a3cfed377f0c5f65f460f8c21fc77aefa54fe768509e9a43b10c1a0b463"
+      "sha256": "e08c513c1551775bf9a0921f507478d44868d6b77ce92c02934117cea47059e9"
     },
     "compat/msort.npz": {
-      "arrays": 10,
-      "bytes": 1908,
+      "arrays": 17,
+      "bytes": 3277,
       "committed": true,
-      "sha256": "57848365a8ab7331b0bdc1e9fc143261f7b75b9a328c0084f991159d4185ab14"
+      "sha256": "6a2665784832a2672aa16abd82114440fdb57c5783d16032f5fd0283e22451b6"
     },
     "compat/mstd.npz": {
       "arrays": 7,

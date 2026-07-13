@@ -75,6 +75,16 @@ S.x = x;
 edge = [0 0.5 1 1.5 2 2.5 3]';   % values sitting exactly on bin boundaries
 S.edge = edge;
 [S.n_edge, S.c_edge] = hist(edge, 6);
+% CONSTANT vector -- a dead/flat lead. Isoline_Correction.m:75 runs hist PER LEAD
+% and real records do contain dead leads, so this is reachable on the hot path.
+% The naive port divides by (max - min) = 0; hist.m instead widens the range to
+% [v - floor(n/2) - 0.5, v + ceil(n/2) - 0.5], which lands the constant exactly on
+% a bin CENTRE -- so the mode is the constant, the isoline offset is the constant,
+% and the corrected lead comes out exactly zero rather than NaN.
+S.flat = [5; 5; 5; 5];
+[S.n_flat, S.c_flat] = hist(S.flat, 6);
+S.flat_neg = [-2.5; -2.5; -2.5];
+[S.n_flat_neg, S.c_flat_neg] = hist(S.flat_neg, 5);
 save(fullfile(out, 'mhist.mat'), '-struct', 'S', '-v7');
 
 %% ---------------------------------------------------------------- conv 'same'
@@ -100,12 +110,69 @@ S.x = x;
 y = [0 1 0 1 0 1 0]';
 S.y = y;
 [S.pks_y, S.locs_y] = findpeaks(y);
+% Plateau at the signal EDGE: MATLAB never reports an endpoint as a peak, not
+% even a flat one that is locally maximal.
+z = [3 3 1 0 2 2 2 0 1 4 4]';
+S.z = z;
+[S.pks_z, S.locs_z] = findpeaks(z);
 save(fullfile(out, 'mfindpeaks.mat'), '-struct', 'S', '-v7');
+
+%% ---------------------------------------------- findpeaks WITH OPTIONS  ★
+% GOLDEN GAP, closed 2026-07-13. mfindpeaks.mat above covers only the bare
+% two-output form. But Get_P_Morphology.m:92,96,102,105,122,254,256,291,293
+% uses the FOUR-output form, with an explicit location vector and
+% 'MinPeakProminence' / 'SortStr','descend' / 'MinPeakDistance'.
+%
+% MATLAB's PROMINENCE and half-prominence WIDTH definitions differ from
+% scipy.signal.peak_prominences / peak_widths in their reference-interval and
+% interpolation conventions, and nothing in the project pinned them. This is the
+% same class of risk that designfilt was -- except designfilt was retired in
+% Stage 0 and this was not. Stage 11 consumes it; only a live MATLAB can make it.
+S = struct();
+n = 200;
+t = (1:n)';                                  % 1-based, as Get_P_Morphology passes
+sig = 0.02*sin(2*pi*t/n) ...
+    + 0.30*exp(-((t- 30)/4).^2) ...          % tall and narrow
+    + 0.12*exp(-((t- 70)/9).^2) ...          % medium and wide
+    + 0.004*exp(-((t-100)/3).^2) ...         % BELOW the 0.005 prominence cut
+    + 0.20*exp(-((t-140)/6).^2) ...
+    + 0.18*exp(-((t-152)/5).^2) ...          % inside MinPeakDistance 15 of the last
+    + 0.09*exp(-((t-180)/7).^2);
+S.x   = sig;
+S.loc = t;
+
+[S.prom_pks, S.prom_locs, S.prom_w, S.prom_prom] = ...
+    findpeaks(sig, t, 'MinPeakProminence', 0.005);
+
+[S.desc_pks, S.desc_locs, S.desc_w, S.desc_prom] = ...
+    findpeaks(sig, t, 'MinPeakProminence', 0.005, 'SortStr', 'descend');
+
+[S.dist_pks, S.dist_locs, S.dist_w, S.dist_prom] = ...
+    findpeaks(sig, t, 'MinPeakProminence', 0.005, ...
+              'MinPeakDistance', 15, 'SortStr', 'descend');
+
+[S.bare_pks, S.bare_locs] = findpeaks(sig);  % same signal, bare form, for contrast
+save(fullfile(out, 'mfindpeaks_prom.mat'), '-struct', 'S', '-v7');
 
 %% ---------------------------------------------------------------- decimate
 % THE LANDMINE. QRS_Detection computes r = floor(fs/400), so EVERY 500 Hz record
 % hits r == 1. MATLAB's decimate(x,1) is an exact passthrough; scipy's
 % decimate(x,1) filters and corrupts the signal.
+%
+% THE SECOND LANDMINE (added 2026-07-13, erratum E6). decimate does NOT keep
+% y(1:r:end). decimate.m computes a START OFFSET
+%
+%     nbeg = r - (r*ceil(nd/r) - nd);   odata = odata(nbeg:r:nd);
+%
+% which depends on the signal LENGTH, not just on r. For nd=1000, r=2 it is 2,
+% i.e. a 0-based offset of 1 -- and r=2 is exactly what fs=1000 produces
+% (r = floor(fs/400)). A naive y[::r] therefore shifts EVERY R peak by one
+% sample on every 1000 Hz record. It is adversarial in the worst way: at r=3
+% nbeg happens to be 1, so the naive slice is RIGHT there, and a golden that
+% only tested r=3 would green-light the bug.
+%
+% Sweeping nd over {999, 1000, 1001} x r over {1..4} pins every residue of
+% nd mod r, so the formula is measured rather than inferred.
 S = struct();
 t = (0:999)';
 x = sin(2*pi*5*t/500) + 0.3*sin(2*pi*60*t/500);
@@ -114,6 +181,25 @@ S.r1 = decimate(x, 1);       % must equal x exactly
 S.r2 = decimate(x, 2);
 S.r3 = decimate(x, 3);
 S.r1_is_identity = isequal(decimate(x, 1), x);
+
+for nd = [999, 1000, 1001]
+    tt = (0:nd-1)';
+    xx = sin(2*pi*5*tt/500) + 0.3*sin(2*pi*60*tt/500) + 0.05*tt/nd;
+    S.(sprintf('x_%d', nd)) = xx;
+    for r = 1:4
+        S.(sprintf('dec_%d_%d', nd, r)) = decimate(xx, r);
+        % The zero-phase filtered signal BEFORE downsampling. Not something
+        % decimate returns -- reconstructed here so that a Python mismatch can be
+        % bisected into "the Chebyshev filter is wrong" vs "the phase is wrong",
+        % which are otherwise indistinguishable from the decimated output alone.
+        if r == 1
+            S.(sprintf('filt_%d_%d', nd, r)) = xx;
+        else
+            [bb, aa] = cheby1(8, 0.05, 0.8/r);
+            S.(sprintf('filt_%d_%d', nd, r)) = filtfilt(bb, aa, xx);
+        end
+    end
+end
 save(fullfile(out, 'mdecimate.mat'), '-struct', 'S', '-v7');
 
 %% ---------------------------------------------------------------- wextend
@@ -183,8 +269,25 @@ S.sortrows_desc = sortrows(A, [-2 -1]);      % the key order P_Detection uses
 S.pts = [1; 4; 9; 16];
 S.qry = [2; 5; 10; 3];
 S.dsearchn = dsearchn(S.pts, S.qry);
-S.maxk = maxk([5 1 9 3 9 2], 3);             % ExtractIntervalFeaturesFromFPT
-S.mink = mink([5 1 9 3 9 2], 3);
+% Exact TIE: 5 is equidistant from 0 and 10. Which index wins is undocumented,
+% so measure it rather than guess.
+S.tie_pts = [0; 10];
+S.tie_qry = 5;
+S.dsearchn_tie = dsearchn(S.tie_pts, S.tie_qry);
+
+% maxk/mink. The input literal was previously computed but never SAVED, forcing
+% the Python test to transcribe it from this file. Save it.
+S.kv   = [5 1 9 3 9 2];
+S.maxk = maxk(S.kv, 3);                      % ExtractIntervalFeaturesFromFPT
+S.mink = mink(S.kv, 3);
+% ...with NaN, along dim 2 -- which is the ACTUAL call at
+% ExtractIntervalFeaturesFromFPT.m:71: maxk(squeeze(FPT_mat(:,C,:)), 2, 2).
+% Those are FPT columns, and NaN is the FPT's "detection failed" sentinel (§4.1),
+% so NaN is not hypothetical here. MATLAB sorts NaN LAST in both maxk and mink;
+% np.sort(x)[::-1] puts NaN FIRST.
+S.knan      = [3 NaN 7 1; NaN NaN 2 5; 8 6 4 NaN];
+S.maxk_nan2 = maxk(S.knan, 2, 2);
+S.mink_nan2 = mink(S.knan, 2, 2);
 save(fullfile(out, 'msort.mat'), '-struct', 'S', '-v7');
 
 %% ---------------------------------------------------------------- butter / zp2sos / filtfilt
@@ -213,10 +316,19 @@ x = [1; 3; 2; 5; 4; 6; 5; 8; 7; 9];
 S.x = x;
 S.smooth5 = smooth(x, 5);                    % Curve Fitting Toolbox moving average
 S.smooth3 = smooth(x, 3);
+% EVEN span. MATLAB silently forces the span DOWN to the nearest odd number, so
+% smooth(x,4) must equal smooth(x,3) exactly.
+S.smooth4 = smooth(x, 4);
 S.xi = (1:10)';
 S.yi = [0; 2; 1; 4; 3; 5; 4; 7; 6; 8];
 S.xq = (1:0.25:10)';
 S.pchip = interp1(S.xi, S.yi, S.xq, 'pchip');   % ECG_Baseline_Removal
+% EXTRAPOLATING. The golden above never leaves [xi(1), xi(end)], but
+% ECG_Baseline_Removal.m:92 does: its `center` vector holds window CENTRES, which
+% start at ~half a window in and stop ~half a window short of L, so pchip is asked
+% for 1..L and extrapolates with the end cubic at BOTH ends.
+S.xq_ext = (-2:0.5:13)';
+S.pchip_ext = interp1(S.xi, S.yi, S.xq_ext, 'pchip', 'extrap');
 save(fullfile(out, 'msmooth_pchip.mat'), '-struct', 'S', '-v7');
 
 %% ---------------------------------------------------------------- pca + mahal
@@ -266,7 +378,27 @@ S.x  = (1:6)';
 S.pre_post_sym  = padarray(S.x, 2, 'symmetric', 'both');
 S.pre_post_rep  = padarray(S.x, 2, 'replicate', 'both');
 S.pre_post_zero = padarray(S.x, 2, 0, 'both');
+% One-sided, with a SCALAR pad value. Get_P_Morphology.m:86 calls
+%   padarray(signalLP(1:qrs_on, lead), 25, signalLP(1, lead), 'pre')
+% -- neither 'both' nor a named mode, so the three cases above miss it entirely.
+S.pre_scalar  = padarray(S.x, 2, 7, 'pre');
+S.post_scalar = padarray(S.x, 3, -1, 'post');
+S.pre_rep     = padarray(S.x, 2, 'replicate', 'pre');
 save(fullfile(out, 'mpadarray.mat'), '-struct', 'S', '-v7');
+
+%% ---------------------------------------------------------------- nanmean
+% T_Detection.m:201 and :508 use nanmean. numpy's nanmean emits a RuntimeWarning
+% and returns NaN on an all-NaN slice; MATLAB returns NaN SILENTLY. The value
+% agrees -- it is the warning that would turn into noise (or, under -W error, a
+% crash) across thousands of beats.
+S = struct();
+S.v        = [1; NaN; 3; NaN; 5];
+S.mean_v   = nanmean(S.v);
+S.allnan   = [NaN; NaN; NaN];
+S.mean_all = nanmean(S.allnan);      % NaN, no warning
+S.empty_q  = quantile([], 0.5);      % NaN
+S.allnan_q = quantile([NaN; NaN], [0.25 0.5 0.75])';
+save(fullfile(out, 'mnanmean.mat'), '-struct', 'S', '-v7');
 
 fprintf('compat goldens -> %s\n', out);
 end

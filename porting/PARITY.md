@@ -127,6 +127,95 @@ tier split, not the byte count, is what keeps the repo sane.)
 
 ---
 
+## Compat layer (Stage 1) — measured MATLAB semantics
+
+`src/ecgdeli/compat.py`. These are **not ECGdeli defects** — they are places where
+MATLAB and NumPy simply disagree, and where the naive translation returns a
+*plausible* number instead of raising. They get no `B` number; they get a wrapper,
+a golden, and a test. Every delta below was measured against
+`tests/goldens/compat/*.npz` (MATLAB R2026a).
+
+| Primitive | MATLAB semantics NumPy does not share | Measured Δ |
+|---|---|---|
+| `mround` | ties away from zero; signed zero preserved | exact |
+| `mquantile` | Hazen plotting positions; NaN **omitted**; clamped at the extremes | exact |
+| `mstd` / `mvar` | `ddof=1`; **0, silently**, for a single sample (NumPy: NaN + `RuntimeWarning`) | exact |
+| `mhist` | right-closed `(a,b]` bins; returns **centres**; degenerate branch for a constant lead | exact |
+| `mconv_same` | `'same'` offset is `len(h)//2`, not `(len(h)-1)//2` | exact |
+| `mfindpeaks` | plateau → **first** index (SciPy: midpoint); 1-based; endpoints never peak | exact |
+| `mdecimate` | `r==1` passthrough; **phase offset `nbeg`** (E6) | 1.1e-11 |
+| `mfiltfilt` | pad length from the **trailing-zero-stripped** order (E7); applied **per SOS section** | 2.2e-12 |
+| `mswt` | levels finest-first; `norm=False`; raw filter banks | 8.9e-16 |
+| `fspecial_gaussian` | integer grid, half-integer centre for even `n`; `eps`-truncation | 4.2e-17 |
+| `argsort_stable`/`msort`/`msortrows` | stable; negative `sortrows` column = descending | exact |
+| `dsearchn` | 1-based; on an exact tie the **lower** index wins (measured, undocumented) | exact |
+| `maxk` / `mink` | NaN sorts **last** in both | exact |
+| `msmooth` | even span silently reduced by one; end windows **shrink symmetrically** | 8.9e-16 |
+| `mpchip` | extrapolates past the ends with the end cubic | exact |
+| `mpadarray` | one-sided + scalar-value forms | exact |
+| `mpca_mahal` | 1-component PCA + Mahalanobis → closed form; sign cancels | 1.1e-15 |
+| `mnanmean` | NaN on an all-NaN slice, **without** a warning | exact |
+
+### E6 — `decimate` does not sample at phase 0
+
+`decimate.m` does **not** return `y(1:r:end)`. It computes a 1-based start offset that
+depends on the signal **length**:
+
+```
+nout = ceil(nd/r);   nbeg = r - (r*nout - nd);   y = y(nbeg:r:nd);
+```
+
+`QRS_Detection.m:103` decimates whenever `fs > 400`, with `r = floor(fs/400)` — so the
+bundled **1000 Hz** record takes `r = 2`, where `nd = 1000` gives `nbeg = 2`, i.e. a
+0-based offset of **1**. A naive `y[::r]` therefore shifts **every R peak by one sample**,
+which Stage 4's exact-equality gate would have reported as an inexplicable algorithm bug.
+
+It is adversarial in the worst way: `nbeg` is 1 for *some* `(nd, r)` pairs and the naive
+slice is then **correct**. Measured across `nd ∈ {999, 1000, 1001} × r ∈ {1..4}`, the naive
+slice is right in 6 of 12 cases and wrong by ~0.3 in the other 6. A golden testing only
+`nd=1000, r=3` would have certified the bug. All 12 are now pinned
+(`mdecimate.npz::dec_<nd>_<r>`), plus MATLAB's own pre-downsample filtered signal
+(`filt_<nd>_<r>`) so a future mismatch bisects into "wrong filter" vs "wrong phase".
+
+### E7 — `filtfilt`'s pad length strips trailing zeros
+
+MATLAB's `filtfilt` derives its edge-transient length from the filter order with **trailing
+zeros removed**. `zp2sos` renders an **odd**-order filter's first section as a *first*-order
+one zero-padded to biquad width — `b = [b0, b1, 0]`, `a = [1, a1, 0]` — and **every
+Butterworth in ECGdeli is order 3**. So that section gets `3*(2-1) = 3`, not `3*(3-1) = 6`.
+
+Taking the raw length is wrong by **~1e-1** on a unit-amplitude signal, on *every filtered
+signal in the toolbox*. With the strip, all ten `mfiltfilt` goldens (5 rates × HP/LP) match
+to **2.2e-12**. PORTING-PLAN §2's recipe states the `3*(max(len(b),len(a))-1)` formula but
+omits the strip, which is why it read as correct.
+
+### Tolerance deviation (PORTING-PLAN §4)
+
+The project tolerance is `rtol=1e-9, atol=1e-12`. The two **IIR-filtered** goldens —
+`mfiltfilt` and `mdecimate` — are tested at `atol=1e-10` instead (`RTOL` unchanged).
+`filtfilt`'s edge transients accumulate through the cascade and land at ~1e-11 absolute;
+the observed maxima are 2.2e-12 (`mfiltfilt`) and 1.1e-11 (`mdecimate`, at `r=4`). This is
+~8 orders below the smallest sample-index-flipping perturbation, and it is *absolute*
+slack on signals of order 1 — `rtol` still binds everywhere the signal is large.
+
+### Residual gaps
+
+* **`findpeaks` with options is banked but not implemented.** `Get_P_Morphology` needs the
+  four-output form (prominence, half-prominence width, `SortStr`, `MinPeakDistance`), whose
+  conventions differ from `scipy.signal.peak_prominences`/`peak_widths`. This was the same
+  class of risk as `designfilt` — and unlike `designfilt` it had *not* been retired. The
+  ground truth is now in `tests/goldens/compat/mfindpeaks_prom.npz` and coherence-checked by
+  `test_findpeaks_with_options_golden_is_banked`. **Stage 11 must port it against that
+  golden; no MATLAB will exist by then.**
+* **`mfiltfilt` on an FIR filter is untested.** `Get_P_Morphology` calls
+  `filtfilt(designfilt_object, x)`, i.e. `a = [1]`. `_nfact` handles it (`3*(ntaps-1)`), but
+  no golden pins the result. Stage 11 should cross-check against `designfilt_taps.npz`.
+* **`fspecial_gaussian` is golden-tested only in the `[n,1]` column form.** `Notch_Filter.m:65`
+  uses the `[1,lg]` row. The kernel is symmetric so the values are identical, but it is
+  asserted by construction, not by measurement.
+
+---
+
 ## Documentation defects (not bugs, but they will cost someone a day)
 
 * **`T_Detection`'s help block advertises ten outputs** —

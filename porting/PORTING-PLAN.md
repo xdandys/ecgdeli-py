@@ -1,8 +1,46 @@
 # ECGdeli → Python: Staged Porting Plan
 
-**Status:** approved, not yet started
+**Status:** in progress — Stages 0–1 complete (see §0 Progress log)
 **Target:** `ecgdeli-py` — a faithful, numerically validated Python port of [ECGdeli](https://github.com/KIT-IBT/ECGdeli) (KIT-IBT), MATLAB ECG delineation toolbox.
 **Source of truth:** `porting/original/` (git submodule), ~4,800 LOC of MATLAB across 26 files.
+
+---
+
+## 0. Progress log
+
+**This file is the progress tracker.** Every stage in §7 ends with a gate; when a gate goes green, record it here *in the same session* — stage, date, the commit that closed it, and anything the next stage needs to know. A stage is not finished until it has a row below. Keep the table in stage order and the Status line at the top of this file in sync with it.
+
+Also update, in the same pass:
+- **§7** — mark the stage heading `✅ DONE` (or `🚧 IN PROGRESS`).
+- **`porting/PARITY.md`** — any bug replicated, any deviation taken, any measured `MException`.
+- **§12 Errata** — anything the plan got *wrong* that the stage exposed. The plan is a hypothesis; errata are how it stays honest.
+
+| Stage | Status | Closed | Commit | Notes |
+|---|---|---|---|---|
+| **0** — Project skeleton & MATLAB golden harness | ✅ **DONE** | 2026-07-13 | `6871794` | Gate green: `make ci`, `make corpus` (SHA-256 verified), `make goldens`. All three harness gates (**G-instr-1/2/3**) pass — the instrumented MATLAB tree is proven insert-only, inert, and self-resolving. Banked while the license lives: compat primitives, both `designfilt` FIR tap vectors, crash-path `MException`s, filtering goldens. Surfaced errata **E1–E5** and bugs **B27–B28**. |
+| **1** — `compat.py` ★ | ✅ **DONE** | 2026-07-13 | `f4fe73c` | Gate green: `make ci` (ruff, `mypy --strict`, 109 tests). All **16** banked primitives implemented and golden-tested — the plan's 13 plus `mpadarray`, `mpca_mahal`, `msmooth`/`mpchip`, so Stages 2/8/11 need no compat detour. Surfaced errata **E6** (`decimate` phase offset) and **E7** (`filtfilt` trailing-zero strip) — both would have silently corrupted the port. Closed 11 golden gaps while the licence lives, incl. **`findpeaks`-with-options** (the un-retired twin of the `designfilt` risk). The Stage-1 lint gate is live and self-tested. |
+| **2** — `filtering/` | ⬜ not started | — | — | Next up. Compat is complete for it: `mfiltfilt_sos`, `mhist`, `mconv_same`, `fspecial_gaussian`, `msmooth`, `mpchip` are all golden-tested. |
+| **3** — FPT model + adapter + pure helpers ★ | ⬜ not started | — | — | — |
+| **4** — `QRS_Detection` + `Check_R_Peaks_Multi` ★ | ⬜ not started | — | — | — |
+| **5** — `Sync_Beats` + `Sync_Channels` + QRS end-to-end | ⬜ not started | — | — | — |
+| **6** — `Remove_PQRS` / `Remove_QRST` / `Remove_QRS_single` | ⬜ not started | — | — | — |
+| **7** — `T_Detection` ★ | ⬜ not started | — | — | — |
+| **8** — `P_Detection` ★ | ⬜ not started | — | — | — |
+| **9** — `Check_T_Wave` + `Create_Template` | ⬜ not started | — | — | — |
+| **10** — Features + full pipeline parity ★★ | ⬜ not started | — | — | The milestone that matters. |
+| **11** — `Get_P_Morphology` | ⬜ not started | — | — | — |
+| **12** — Public API, docs, release | ⬜ not started | — | — | — |
+
+### Outstanding, deadline-bound
+
+Independent of stage order, and the only thing here that can **permanently** cost the project its ground truth (§9):
+
+| Item | Deadline | Status |
+|---|---|---|
+| `make goldens-deep` — full checkpoint dumps (§5) | **2026-08-03** (MATLAB trial expiry) | ⬜ **outstanding** — multi-hour run |
+| `make goldens-broad` — Tier-2 sweep across all eight databases (§6.1) | **2026-08-03** | ⬜ **outstanding** — multi-hour run |
+
+After 2026-08-03 nothing in `tools/matlab/` can be re-run. Any stage still lacking its golden on that date loses it for good.
 
 ---
 
@@ -24,9 +62,10 @@ Before planning, the riskiest numerical assumptions were tested against the loca
 | Question | Result | Consequence |
 |---|---|---|
 | Can Python reproduce `Isoline_Correction`? | **max\|Δ\| = 2.2e-16** | ✅ Exact. Requires a hand-rolled `matlab_hist` (right-closed bins; `np.histogram` is left-closed). |
-| Can Python reproduce the full `ECG_High_Low_Filter` cascade (butter→zp2sos→per-section filtfilt→isoline, ×2)? | **max\|Δ\| = 8.9e-13** on the real 12-lead record (signal RMS 0.139) | ✅ The filtering foundation is bit-close. `scipy.signal.zpk2sos` produces the **identical section ordering and coefficients** as MATLAB `zp2sos` for every filter ECGdeli uses. `filtfilt` needs `padtype='odd', padlen=3*(max(len(b),len(a))-1)`. |
+| Can Python reproduce the full `ECG_High_Low_Filter` cascade (butter→zp2sos→per-section filtfilt→isoline, ×2)? | **max\|Δ\| = 8.9e-13** on the real 12-lead record (signal RMS 0.139) | ✅ The filtering foundation is bit-close. `scipy.signal.zpk2sos` produces the **identical section ordering and coefficients** as MATLAB `zp2sos` for every filter ECGdeli uses. `filtfilt` needs `padtype='odd', padlen=3*(max(len(b),len(a))-1)` — **where the lengths are taken with trailing zeros stripped. See Erratum E6/E7: omitting the strip costs ~1e-1, not 1e-13.** |
 | Can `pywt` reproduce MATLAB's bidirectional Haar SWT detail `Dx` (the heart of QRS detection)? | **max\|Δ\| = 6.2e-15** | ✅ Exact. Recipe: `pywt.swt(x, wav, level=L, trim_approx=False, norm=False)`, which returns **coarsest-first** — MATLAB's `swd(k,:)` is `coeffs[L-k][1]`. |
 | `decimate(x, 1)` — does MATLAB filter? | **MATLAB: exact passthrough (Δ = 0). scipy: filters (Δ = 1.1e-2).** | ⚠️ **Landmine.** `QRS_Detection` computes `r = floor(fs/400)`, so **every 500 Hz record hits `r == 1`**. `scipy.signal.decimate(x,1)` corrupts the signal. Must special-case `r == 1 → return x`. |
+| `decimate(x, r)` for `r > 1` — which samples are kept? | **Not `y[::r]`.** MATLAB starts at `nbeg = r - (r·ceil(nd/r) - nd)` — a **length-dependent** phase offset. | ⚠️ **The second landmine, and the worse one — see Erratum E6.** `fs = 1000` → `r = 2` → `nbeg = 2`, so the naive slice shifts **every R peak by one sample**. `nbeg` is 1 for some `(nd, r)` pairs, so the naive slice is *intermittently* correct and the bug hides. |
 | `round` | MATLAB `round(2.5)=3`; `np.round(2.5)=2.0` | ⚠️ Half-**away-from-zero** vs banker's. Used ~60× for sample windows, and `.5` occurs *constantly* (e.g. `round((Bound_A+Bound_B)/2)`, `round(median(...))` over an even count). |
 | `quantile` | MATLAB = **Hazen** (`quantile(1:4,0.25) = 1.5`); numpy default gives `1.75` | ⚠️ Use `np.quantile(..., method='hazen')` — matches exactly, including end-clamping. Used ~30× as a threshold. Also **omits NaN** → use `nanquantile`. |
 | Is the Image Processing Toolbox available? (`fspecial`, `padarray` — needed by `P_Detection`, `Notch_Filter`, `Get_P_Morphology`) | **Yes — installed.** And the intended Python `fspecial('gaussian')` formula was checked against real IPT: **Δ = 0.000e+00, bit-exact.** | ✅ No shims needed; goldens for all three are directly obtainable, and the Python reimplementation is already validated against ground truth. |
@@ -243,7 +282,7 @@ Read this column first: **"Gate"** is what makes the stage objectively finished.
 
 ---
 
-### Stage 0 — Project skeleton & MATLAB golden harness
+### Stage 0 — Project skeleton & MATLAB golden harness ✅ DONE (2026-07-13, `6871794`)
 *No porting. Build the rig.*
 
 **Deliverables**
@@ -266,8 +305,15 @@ Plus three gates on the harness itself, which the original plan did not have and
 
 ---
 
-### Stage 1 — `compat.py`: the MATLAB semantics layer ★
+### Stage 1 — `compat.py`: the MATLAB semantics layer ★ ✅ DONE (2026-07-13)
 *The single most important stage. Everything downstream is built on it.*
+
+**Delivered:** `src/ecgdeli/compat.py` (16 primitives — the 13 below plus `mpadarray`,
+`mpca_mahal`, `msmooth`/`mpchip`, so Stages 2/8/11 need no compat detour) and
+`tests/test_compat.py` (54 golden tests). It found two errata, **E6** and **E7**, each of
+which would have silently corrupted every downstream stage. It also closed 11 gaps in the
+golden set — most importantly `findpeaks`-with-options, the un-retired twin of the
+`designfilt` risk, which Stage 11 needs and no future MATLAB could have produced.
 
 Every function below is a place where the naive NumPy translation is **silently wrong**. Implement each, and golden-test each in isolation against MATLAB.
 
@@ -276,18 +322,25 @@ Every function below is a place where the naive NumPy translation is **silently 
 | `mround` | `round` | half-away-from-zero, **not** banker's |
 | `mquantile` | `quantile` | Hazen; NaN-omitting |
 | `mstd` | `std` | `ddof=1` |
-| `mfiltfilt` | `filtfilt` | `padlen = 3*(max(len(b),len(a))-1)`, `padtype='odd'` |
-| `mhist` | legacy `hist(v,n)` | **right-closed** bins `(a,b]` |
-| `mconv_same` | `conv(x,h,'same')` | offset `len(h)//2`, **not** numpy's `(len(h)-1)//2` — differs whenever `len(h)` is even, which happens at fs=500 |
+| `mfiltfilt` | `filtfilt` | `padtype='odd'`, `padlen = 3*(max(len(b),len(a))-1)` **with trailing zeros stripped (E7)**; applied **per SOS section**, not `sosfiltfilt` |
+| `mhist` | legacy `hist(v,n)` | **right-closed** bins `(a,b]`; plus a degenerate branch for a constant (dead) lead |
+| `mconv_same` | `conv(x,h,'same')` | offset `len(h)//2`, **not** numpy's `(len(h)-1)//2` — differs whenever `len(h)` is even, which happens at fs=500 **and fs=257 (E8)** |
 | `mfindpeaks` | `findpeaks` | MATLAB returns the **first** index of a plateau; scipy returns the middle |
-| `mdecimate` | `decimate` | **`r == 1` must be a passthrough** |
+| `mdecimate` | `decimate` | **`r == 1` must be a passthrough** — *and* `r > 1` starts at a length-dependent phase offset `nbeg`, **not** at 0 (**E6**) |
 | `wextend_sp0` | `wextend(1,'sp0',…)` | edge replication → `np.pad(mode='edge')` |
 | `mswt` | `swt` | coarsest-first ordering; `norm=False` |
 | `fspecial_gaussian` | IPT `fspecial` | must include MATLAB's `eps`-truncation step. **Formula already verified bit-exact against real IPT** (§2) |
 | `argsort_stable` | `sort` | MATLAB sort is stable; `np.argsort` default is not |
 | `msortrows`, `dsearchn` | — | key order / tie-breaking |
 
-**Gate:** every helper has a golden test dumped from MATLAB, all exact or ≤1e-15. **After this stage, calling a raw NumPy default (`np.round`, `np.quantile`, `np.std`) anywhere in `src/` is a lint error** — add a `ruff` custom rule or a grep test to enforce it. Add a second such guard for D4: **`_matlab/` may not import `fpt.py`**, so the 0-based facade can never leak into the parity-tested core.
+**Gate — green.** Every helper has a golden test dumped from MATLAB: exact, except the two IIR-filtered ones (`mfiltfilt` 2.2e-12, `mdecimate` 1.1e-11), whose tolerance deviation is documented in `PARITY.md`.
+
+**Calling a raw NumPy default (`np.round`, `np.quantile`, `np.std`, …) anywhere in `src/` is now a test failure.** It is enforced by `tests/test_architecture.py::test_no_bare_numpy_defaults`, an AST walker rather than a `ruff` rule — `ruff` cannot express "banned attribute call", and a grep would fire on comments and docstrings. `compat.py` is its single exemption. Two things were added here that the original gate did not ask for and that it needed:
+
+- the walker now resolves **nested** attribute chains, so `scipy.signal.filtfilt(...)` is caught and not just `np.round(...)`. The single-level version waved through exactly the import style `compat.py` itself uses;
+- `test_the_guard_bites` runs the walker against deliberately violating source. Until Stage 2 lands there is no real code in `_matlab/` to scan, so the guard would otherwise pass on an empty set and prove nothing — a gate that cannot fail is decoration.
+
+The D4 guard (**`_matlab/` may not import `fpt.py`**) is live and green, and stays vacuous until Stage 3 creates `fpt.py`.
 
 ---
 
@@ -509,6 +562,9 @@ Found while building the Stage-0 harness; each verified against MATLAB R2026a on
 | **E3** | **§6.3's snippet arithmetic was 2× low** (120 KB, not 60 KB, for a 5 s 12-lead @500 Hz int16 snippet). The 1 MiB cap has since been relaxed by decision; the tier split, not the byte count, is what keeps the repo sane. |
 | **E4** | **B7's second site was mis-stated.** `Remove_QRS_single` does *not* throw on a single-beat FPT — a realistic beat takes the guarded branch. Reaching the unguarded `:99` requires `FPT(i,6) == 0`, the "not detected" sentinel. See PARITY. |
 | **E5** | **Every §5 checkpoint requires instrumenting the MATLAB source.** All three detectors return only `FPT`; `T_Detection`'s help block advertises ten outputs against a one-output declaration. The plan assumed these intermediates were obtainable from outside. They are not — hence `tools/matlab/instrument.py` and the three G-instr gates. |
+| **E6** | **`decimate` does not sample at phase 0, and §2's table missed it.** §2 caught the `r == 1` landmine but assumed `r > 1` keeps `y(1:r:end)`. It does not: `decimate.m` computes `nbeg = r - (r*ceil(nd/r) - nd)` and keeps `y(nbeg:r:nd)` — a start offset that depends on the signal **length**. `fs = 1000` gives `r = 2`, where `nbeg = 2`, so the naive slice shifts **every R peak by one sample** — exactly the failure Stage 4's gate cannot diagnose. Worse, `nbeg` is 1 for *some* `(nd, r)` pairs, so the naive slice is intermittently correct (6 of 12 measured pairs) and the bug hides. Now pinned across `nd ∈ {999,1000,1001} × r ∈ {1..4}`. |
+| **E7** | **§2's `filtfilt` recipe is incomplete.** It gives `padlen = 3*(max(len(b),len(a))-1)` but omits that MATLAB computes the order with **trailing zeros stripped**. `zp2sos` renders an odd-order filter's first section as a first-order one zero-padded to biquad width, and every Butterworth in ECGdeli is order 3 — so it gets `3*(2-1)=3`, not `3*(3-1)=6`. Without the strip the error is **~1e-1** on every filtered signal in the toolbox; with it, 2.2e-12. |
+| **E8** | **The even-kernel `conv 'same'` trap fires at fs = 257 as well as fs = 500.** §2 and Stage 8 name only fs=500. The P_Detection low-pass kernel is `round(8·sigma)` taps, which is **22 at 257 Hz** and 42 at 500 Hz — both even. INCART (257 Hz) is in the corpus, so the one-sample shift is live there too. |
 
 ## 11. Sequencing summary
 
