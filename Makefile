@@ -70,6 +70,7 @@ goldens: instrument-verify ## Tier-1 + compat + FIR taps + crash paths + filteri
 	$(MATLAB) -batch "addpath('tools/matlab'); gen_compat_goldens"
 	$(MATLAB) -batch "addpath('tools/matlab'); gen_crash_goldens"
 	$(MATLAB) -batch "addpath('tools/matlab'); gen_filter_goldens"
+	$(MATLAB) -batch "addpath('tools/matlab'); gen_stage3_goldens"
 	$(MAKE) mat2npz
 
 .PHONY: goldens-deep

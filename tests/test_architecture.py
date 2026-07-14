@@ -185,25 +185,82 @@ def test_compat_is_the_one_file_that_may_call_the_primitives() -> None:
     assert called, "compat.py calls no banned primitive -- what is it exempt *for*?"
 
 
+#: The 0-based facade. `_matlab/` may not reach any of it.
+FORBIDDEN_MODULES = {"ecgdeli.fpt", "ecgdeli.api"}
+#: ...including via `from ecgdeli import fpt`, which is an ImportFrom of plain `ecgdeli`.
+FORBIDDEN_NAMES = {m.split(".")[-1] for m in FORBIDDEN_MODULES}
+
+
+def _facade_imports(tree: ast.AST, label: str) -> list[str]:
+    """Every way `_matlab/` could reach the facade.
+
+    The original guard tested `node.module in FORBIDDEN_MODULES`, which catches
+    `from ecgdeli.fpt import FPT` and `import ecgdeli.fpt` -- but waves through
+    `from ecgdeli import fpt`, whose module is plain `ecgdeli`. That is the shortest and
+    most natural spelling of the violation, so the hole sat exactly where a porter reaching
+    for `FPT` would walk.
+    """
+    violations: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            if node.module in FORBIDDEN_MODULES:
+                violations.append(f"{label}:{node.lineno} from {node.module} import ...")
+            elif node.module == "ecgdeli":
+                violations.extend(
+                    f"{label}:{node.lineno} from ecgdeli import {a.name}"
+                    for a in node.names
+                    if a.name in FORBIDDEN_NAMES
+                )
+        elif isinstance(node, ast.Import):
+            violations.extend(
+                f"{label}:{node.lineno} import {a.name}"
+                for a in node.names
+                if a.name in FORBIDDEN_MODULES
+            )
+    return violations
+
+
 @pytest.mark.parametrize("path", _python_files(MATLAB_PKG), ids=lambda p: p.name)
 def test_matlab_core_never_imports_the_facade(path: Path) -> None:
     """D4: `_matlab/` stays 1-based with its sentinels intact."""
     tree = ast.parse(path.read_text(), filename=str(path))
-    forbidden = {"ecgdeli.fpt", "ecgdeli.api"}
-    violations: list[str] = []
-
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module in forbidden:
-            violations.append(f"{path.name}:{node.lineno} from {node.module} import ...")
-        elif isinstance(node, ast.Import):
-            violations.extend(
-                f"{path.name}:{node.lineno} import {a.name}"
-                for a in node.names
-                if a.name in forbidden
-            )
+    violations = _facade_imports(tree, path.name)
 
     assert not violations, (
         "_matlab/ must not import the 0-based facade -- it would let 0-based "
         "indices leak into the parity-tested core (PORTING-PLAN.md §4.1):\n  "
         + "\n  ".join(violations)
     )
+
+
+#: Every spelling of the D4 violation, plus one import that is deliberately LEGAL.
+_D4_VIOLATIONS = """
+import ecgdeli.fpt
+import ecgdeli.api
+from ecgdeli.fpt import FPT
+from ecgdeli import fpt           # the one the original guard missed
+from ecgdeli import set_fidelity  # legal: the fidelity flag is not the facade
+"""
+
+
+def test_the_d4_guard_bites() -> None:
+    """Until Stage 3 the D4 guard was vacuous -- `fpt.py` did not exist to import.
+
+    Now it does. This runs the guard against source that IS violating, and pins that all
+    four spellings are caught, including `from ecgdeli import fpt`, which the original
+    single-form check let through. A guard nobody has watched fail is a guard nobody knows
+    works -- the same argument `test_the_guard_bites` makes for its sibling.
+    """
+    found = set(_facade_imports(ast.parse(_D4_VIOLATIONS), "x"))
+    assert len(found) == 4, f"all four spellings must be caught; got {found}"
+    assert any("from ecgdeli import fpt" in v for v in found)
+    assert not any("set_fidelity" in v for v in found), (
+        "_matlab/ IS allowed to import the fidelity flag -- it is what the PARITY branches "
+        "switch on (Check_Small_RR's B6, Sync_R_Peaks' B3). Only the facade is forbidden."
+    )
+
+
+def test_the_d4_guard_is_no_longer_vacuous() -> None:
+    """A guard with nothing to guard is decoration."""
+    assert (SRC / "fpt.py").exists(), "fpt.py must exist or the D4 guard proves nothing"
+    assert _python_files(MATLAB_PKG), "there must be _matlab/ modules to scan"

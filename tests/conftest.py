@@ -20,6 +20,8 @@ import numpy as np
 import numpy.typing as npt
 import pytest
 
+from ecgdeli.fpt import FPT_COLUMNS
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 GOLDEN_DIR = REPO_ROOT / "tests" / "goldens"
 
@@ -29,22 +31,10 @@ GOLDEN_FULL_DIR = Path(os.environ.get("ECGDELI_GOLDEN_ROOT", GOLDEN_DIR / "full"
 RTOL = 1e-9
 ATOL = 1e-12
 
-#: FPT column layout, 1-based as MATLAB writes it (§4.1 / Stage 3).
-FPT_COLUMNS = (
-    "P_on",
-    "P_peak",
-    "P_off",
-    "QRS_on",
-    "Q",
-    "R",
-    "S",
-    "QRS_off",
-    "J",
-    "T_on",
-    "T_peak",
-    "T_off",
-    "class",
-)
+#: The FPT column layout (§4.1) moved into :mod:`ecgdeli.fpt` in Stage 3, which is where it
+#: belongs -- the package now owns it, and the tests import it rather than keeping a second
+#: copy that could drift.
+__all__ = ["ATOL", "FPT_COLUMNS", "GOLDEN_DIR", "GOLDEN_FULL_DIR", "RTOL"]
 
 
 def _load(path: Path) -> dict[str, npt.NDArray[Any]]:

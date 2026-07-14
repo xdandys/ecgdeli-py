@@ -44,10 +44,10 @@ committed under `tests/goldens/crash/`.
 |---|---|---|---|
 | B1 | `Sync_Channels.m:143` | Calls `Sync_Class`, which **does not exist in the repo**. The function cannot run. Nothing calls it. | open |
 | B2 | `Sync_Channels.m:169` | Sorts by column 3 (P-offset) instead of 6 (R); the permutation is applied to one output but not the other, so the two returns come back mutually misaligned. Unreachable in practice — B1 kills the function first. | open |
-| B3 | `Sync_R_Peaks.m:122` | No `isempty(M)` guard (both siblings have one) → throws when no beat is accepted. | open |
+| B3 | `Sync_R_Peaks.m:123` | No `isempty(M)` guard (both siblings have one) → throws when no beat is accepted. **Line corrected from :122 (E13):** `:122` builds the 0×13 zeros table happily; `:123`'s `sort(M(:,6))` is what dies. The guard *belongs* at :122. `matlab` raises `MatlabIndexError("MATLAB:badsubscript")`, asserted against the crash golden's own identifier; `fixed` adds the siblings' guard and returns an empty FPT. | **fixed** |
 | B4 | `QRS_Detection.m:271` | `QRS_region` is built from the **untrimmed** `R_Synced`, which is then trimmed on the following lines and indexed with **trimmed** row numbers → row misalignment whenever trimming fires. Bisect with the `@qrs_region` and `@qrs_vectors` checkpoints. | open |
 | B5 | `QRS_Detection.m:278` | Tests `R_Synced(1)+WB` where `R_Synced(end)` is meant, then keeps the tail. | open |
-| B6 | `Check_Small_RR.m:57` | The `d1 > d2` roughness comparison appears **inverted** — it removes the beat that yields the *rougher* series. | open |
+| B6 | `Check_Small_RR.m:59` | The `d1 > d2` roughness comparison **is inverted** — it removes the beat whose removal leaves the *rougher* rhythm. **Line corrected from :57 (E12)** (:57 merely defines `d1`), and the verdict upgraded from "appears inverted" to proven — see below. `fixed` inverts the comparison. | **fixed** |
 | B7 | `QRS_Detection.m:156` | `rms_Dx_base` is never preallocated; for signals under 4 s, `n2 = -1` and the `if ~n2` guard takes the wrong branch → "Undefined variable". **Measured: throws `MATLAB:UndefinedFunction`.** | open |
 | B7b | `Remove_QRS_single.m:99` | **Register entry corrected — see below.** The missing `i < size(FPT,1)` guard is real, but reaching it needs `FPT(i,6) == 0`, not merely a single-beat FPT. | open |
 | B8 | `Create_Template.m:55` | `if isempty(varargin), varargin='ECG'; end` makes `varargin` a char array; the next `varargin{1}` throws. **The documented default call cannot run.** Also holds the repo's only `randn` (`:136`), on an early-return warning path. | open |
@@ -72,6 +72,72 @@ committed under `tests/goldens/crash/`.
 | **B27** | `Get_P_Morphology.m:58,226` | **NEW.** Both `designfilt` calls hardcode `'SampleRate', 1000`, ignoring the `samplerate` argument entirely. Same class as B25. | open |
 | **B28** | `Annotate_ExampleECG.m:102,110` | **NEW.** The example extracts `FPT_Cell{3,1}` and plots `ecg_filtered_isoline(:,3)` — that is **lead 3**, while the variable is named `FPT_LeadI` and the comment says Lead I. Not a library bug, but a landmine in Stage 12's "reproduce the example's figures" gate. | open |
 | **B29** | `ECG_High_Filter.m:105` | **NEW (Stage 2).** The Butterworth branch is guarded by `if case_var==1 \|\| case_var==3` — case 1 is **Smooth**, case 3 is Butterworth. So asking for the `'Smooth'` high-pass silently gets you a **Butterworth** one: ECGdeli has no smooth high-pass, and the dispatch accepts the word then ignores it. `ECG_Low_Filter` has a real three-way `switch`, which is what makes this look like an omission rather than a design. **Measured: `max\|hp_S − hp_B\| = 0.000e+00` at all five sample rates.** Consequence: `ECG_High_Low_Filter(…,'S')` is a *hybrid* — Butterworth HP + genuinely smoothed LP — and nothing in the source says so. | replicated |
+
+| **B30** | `Sync_R_Peaks.m:118` | **NEW (Stage 3).** The comment reads "Remove beats that were accepted", but `pos_mat(i,j)` is written at `:97` for every beat that **matched** within `Time_Limit`, whether or not it went on to clear the vote at `:104`. So this line also deletes beats the vote **rejected** — they end up in neither `M` nor the surviving `FPT_Cell` and are silently dropped. Both siblings do the same (`Sync_Beats.m:153`, `Sync_Channels.m:156`), which suggests a copy-paste rather than three independent slips. | replicated |
+| **B31** | `Check_Small_RR.m:77` | **NEW (Stage 3).** `removed_index` is computed **by value** — `~ismember(FPT(:,6), FPT_Checked(:,6))` — not by position. Two beats sharing an R sample value therefore both report as removed, or neither does. This is reachable: `Sync_R_Peaks.m:105` fills column 6 with `round(median(...))` across channels, which can collide. All three callers use `removed_index` to delete rows from their per-channel tables, so a misreport **silently misaligns the channels against each other** — the worst failure mode in the file, because nothing downstream can detect it. | replicated |
+
+---
+
+## Stage 3 findings
+
+### B6 is not "apparently" inverted. It is inverted, and here is the proof.
+
+The seed register hedged ("appears inverted"). It does not need to hedge. With
+`k = RR250pos(i)` and `Rloc = R(k-2 … k+3)`:
+
+* `RR1` (`:55`) is the RR series with beat **k** removed → `d1` is its roughness;
+* `RR2` (`:56`) is the RR series with beat **k+1** removed → `d2` is its roughness.
+
+Lower roughness is the better hypothesis. So `d1 > d2` means *"dropping k leaves the rougher
+rhythm"* — which is the argument for dropping **k+1**. Line 59 drops **k**.
+
+Measured, in golden `stage3/check_small_rr_synth`:
+
+| case | input R peaks (1 kHz) | d1 | d2 | MATLAB drops | leaves |
+|---|---|---|---|---|---|
+| `roughness_drops_true_beat_A` | 1000 1800 **2600** ~~2700~~ 3400 4200 5000 5800 | 400 | 0 | **2600** — the true beat | 800, **900, 700**, 800, 800 |
+| `roughness_drops_true_beat_B` | 1000 1800 2600 ~~3300~~ **3400** 4200 5000 5800 | 0 | 400 | **3400** — the true beat | 800, **700, 900**, 800, 800 |
+
+In case A a spurious detection sits 100 ms *after* a real beat in an otherwise perfect 800 ms
+rhythm. Dropping the artefact restores that rhythm exactly (roughness 0). MATLAB drops the
+real beat and keeps the artefact. Case B is the mirror image, takes the **other arm** of the
+`if`, and gets it wrong the same way. Both arms, both wrong — which is what rules out
+"maybe the author meant something subtler".
+
+`fixed` flips the comparison to `d1 < d2`. On both cases it drops the artefact and the
+rhythm comes back clean. Whether that actually reduces boundary error against cardiologist
+annotations is Stage 10's question (§6.5); this branch is what lets Stage 10 ask it.
+
+### The B3 crash goldens became a gate
+
+Stage 0 banked the `MException` identifier for every replicated throw, but until Stage 3
+nothing asserted them — they were documentation. `ecgdeli._errors.MatlabError` now carries
+`.identifier`, so `test_b3_sync_r_peaks_has_no_empty_guard` asserts the port raised **for
+MATLAB's reason** (`MATLAB:badsubscript`), not merely that something blew up. The subclasses
+also inherit the natural Python type (`MatlabIndexError(MatlabError, IndexError)`), so
+callers who only want `except IndexError` still get it. Stages 4/6/7/9 inherit the mechanism.
+
+### The single-channel path really does skip `Check_Small_RR`
+
+`Sync_R_Peaks.m:46-51` returns `FPT_Cell{1}` verbatim. Every other path prunes sub-250 ms RR
+intervals; this one does not. Confirmed against MATLAB with a hand-built table carrying a
+100 ms RR: **5 beats in, 5 beats out** (golden `stage3/sync_r_peaks__single_channel_short_rr`).
+The obvious real-data fixture *cannot* show this — a per-lead FPT comes out of
+`QRS_Detection`, which already strips short RRs at its own `:475`, so "nothing was removed"
+is vacuously true for it.
+
+---
+
+## Deviations — the facade departs from MATLAB, deliberately
+
+These are **not** replicated bugs. They are places where `ecgdeli.fpt` (the 0-based public
+API, D3/D4) intentionally does something different from the MATLAB it wraps. The faithful
+behaviour still exists, in `_matlab/`, golden-tested.
+
+| ID | Facade | MATLAB | Why |
+|---|---|---|---|
+| **D-fpt-1** | `FPT.amplitudes()` returns **NaN** for an index past the end of the signal. | `ExtractAmplitudeFeaturesFromFPT.m:49` **clamps** it to the last sample (and `:50` clamps `<= 0` up to sample 1). | Clamping an out-of-range index to the last sample *is* the "silently returns a plausible number" failure D4 exists to prevent. Out-of-range indices are **routine**, not corruption — measured on 4 of the 12 committed snippets (INCART beat 7 has T-off at 1304 against 1285 samples), because the last beat's T wave runs off the end of the record. So the facade can neither raise by default nor clamp by default. `out_of_range="clamp"` reproduces MATLAB exactly for anyone who wants it. |
+| **D-fpt-2** | `FPT.intervals(fs)` uses the **real** `fs`, and the last beat's RR is NaN. | `ExtractIntervalFeaturesFromFPT.m:71-81` hardcodes a `2.*` samples→ms factor (**B25**: it assumes fs = 500 Hz) and duplicates the previous RR for the last beat. | Two functions, one job, different contracts. The parity port keeps B25 and lands in `_matlab/processing/` at Stage 10. **Do not unify them.** |
 
 ---
 
