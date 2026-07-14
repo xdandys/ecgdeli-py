@@ -42,8 +42,8 @@ committed under `tests/goldens/crash/`.
 
 | ID | Location | Defect | Status |
 |---|---|---|---|
-| B1 | `Sync_Channels.m:143` | Calls `Sync_Class`, which **does not exist in the repo**. The function cannot run. Nothing calls it. | open |
-| B2 | `Sync_Channels.m:169` | Sorts by column 3 (P-offset) instead of 6 (R); the permutation is applied to one output but not the other, so the two returns come back mutually misaligned. Unreachable in practice — B1 kills the function first. | open |
+| B1 | `Sync_Channels.m:143` | Calls `Sync_Class`, which **does not exist in the repo** — not as a file, not as a subfunction, not in any commit (`git log -S "Sync_Class"` returns only the initial import, which added the *call*). Nothing calls `Sync_Channels`. **Stage 5 sharpened this:** the function has exactly three exits and **two of them return normally** — the single-channel early return (`:51-56`) and the empty-vote return (`:161-165`), both reached before `:143` can fire. Both are now golden-pinned (`stage5/sync_channels`), measured while the licence lived. The throw is `MATLAB:UndefinedFunction` at `:143`. **No `fixed` fix** — see below. | **replicated** |
+| B2 | `Sync_Channels.m:169-170` | Sorts by column 3 (P-offset) instead of 6 (R) — and `Sync_Beats.m:168`'s `FPT_Synced(:,1:12)=M(ind,1:12);` was **deleted outright** from this copy, leaving only its trailing comment as a fossil. So `ind` is applied to `FPT_Cell_Synced` and to nothing else, and `:175`'s `unique` then recomputes a *second* permutation from the unsorted table — the two outputs end up bearing no row correspondence at all. **Status corrected `open` → `dead` (E26): `:169` sits BELOW the throw at `:143` and BELOW the empty return at `:161`. No input reaches it.** Transliterated and marked unreachable; no golden exists for it and none can ever be made. | **dead** |
 | B3 | `Sync_R_Peaks.m:123` | No `isempty(M)` guard (both siblings have one) → throws when no beat is accepted. **Line corrected from :122 (E13):** `:122` builds the 0×13 zeros table happily; `:123`'s `sort(M(:,6))` is what dies. The guard *belongs* at :122. `matlab` raises `MatlabIndexError("MATLAB:badsubscript")`, asserted against the crash golden's own identifier; `fixed` adds the siblings' guard and returns an empty FPT. | **fixed** |
 | B4 | `QRS_Detection.m:271` | `QRS_region` is built from the **untrimmed** `R_Synced`, which is then trimmed on the following lines and indexed with **trimmed** row numbers → row misalignment whenever trimming fires. Bisect with the `@qrs_region` and `@qrs_vectors` checkpoints. | **fixed** |
 | B5 | `QRS_Detection.m:278` | Tests `R_Synced(1)+WB` where `R_Synced(end)` is meant, then keeps the tail. | **fixed** |
@@ -73,10 +73,179 @@ committed under `tests/goldens/crash/`.
 | **B28** | `Annotate_ExampleECG.m:102,110` | **NEW.** The example extracts `FPT_Cell{3,1}` and plots `ecg_filtered_isoline(:,3)` — that is **lead 3**, while the variable is named `FPT_LeadI` and the comment says Lead I. Not a library bug, but a landmine in Stage 12's "reproduce the example's figures" gate. | open |
 | **B29** | `ECG_High_Filter.m:105` | **NEW (Stage 2).** The Butterworth branch is guarded by `if case_var==1 \|\| case_var==3` — case 1 is **Smooth**, case 3 is Butterworth. So asking for the `'Smooth'` high-pass silently gets you a **Butterworth** one: ECGdeli has no smooth high-pass, and the dispatch accepts the word then ignores it. `ECG_Low_Filter` has a real three-way `switch`, which is what makes this look like an omission rather than a design. **Measured: `max\|hp_S − hp_B\| = 0.000e+00` at all five sample rates.** Consequence: `ECG_High_Low_Filter(…,'S')` is a *hybrid* — Butterworth HP + genuinely smoothed LP — and nothing in the source says so. | replicated |
 
-| **B30** | `Sync_R_Peaks.m:118` | **NEW (Stage 3).** The comment reads "Remove beats that were accepted", but `pos_mat(i,j)` is written at `:97` for every beat that **matched** within `Time_Limit`, whether or not it went on to clear the vote at `:104`. So this line also deletes beats the vote **rejected** — they end up in neither `M` nor the surviving `FPT_Cell` and are silently dropped. Both siblings do the same (`Sync_Beats.m:153`, `Sync_Channels.m:156`), which suggests a copy-paste rather than three independent slips. | replicated |
-| **B31** | `Check_Small_RR.m:77` | **NEW (Stage 3).** `removed_index` is computed **by value** — `~ismember(FPT(:,6), FPT_Checked(:,6))` — not by position. Two beats sharing an R sample value therefore both report as removed, or neither does. This is reachable: `Sync_R_Peaks.m:105` fills column 6 with `round(median(...))` across channels, which can collide. All three callers use `removed_index` to delete rows from their per-channel tables, so a misreport **silently misaligns the channels against each other** — the worst failure mode in the file, because nothing downstream can detect it. | replicated |
+| **B30** | `Sync_R_Peaks.m:118` / `Sync_Beats.m:153` / `Sync_Channels.m:156` | **NEW (Stage 3).** The comment reads "Remove beats that were accepted", but `pos_mat(i,j)` is written at `:97` for every beat that **matched** within `Time_Limit`, whether or not it went on to clear the vote at `:104`. So this line also deletes beats the vote **rejected** — they end up in neither `M` nor the surviving `FPT_Cell` and are silently dropped. All three siblings do the same, which says copy-paste rather than three independent slips. **Stage 5 gave it a `fixed` branch** (delete only what cleared the vote — the line's own comment is the specification). Repairing it is *nearly invisible*: it changes **1 of 218** corpus records and **0 of 5** Tier-1 ones, and the synthetic fixture written to demonstrate the destruction (`matched_but_rejected`) cannot see the repair at all. `sync_beats__b30_repair_visible` is what reaches it — see the Stage 5 findings. | **fixed** |
+| **B31** | `Check_Small_RR.m:77` | **NEW (Stage 3).** `removed_index` is computed **by value** — `~ismember(FPT(:,6), FPT_Checked(:,6))` — not by position. Two beats sharing an R sample value therefore both report as removed, or neither does. **Reachability corrected (E25):** the register claimed this was reachable because `round(median(...))` can make channels' R peaks collide. It can — but **all three callers run `unique` on column 6 immediately before calling `Check_Small_RR`** (`Sync_R_Peaks.m:129`, `Sync_Beats.m:173`, `Sync_Channels.m:175`), so by then column 6 is distinct and the value-based lookup is exact. B31 is therefore reachable **only by calling `Check_Small_RR` directly** with a duplicate-R table — which a user can do, since it is a public function. `test_b31_is_unreachable_from_sync_beats` asserts the precondition on every fixture, so a future reordering of those two lines fails loudly. | replicated |
+| **B34** | `Sync_Beats.m:129-140` / `Sync_Channels.m:131-142` | **NEW (Stage 5).** The twelve `round(median(...))` reductions run over the channels that matched the **R peak**, with **no `> 0` mask**. So a lead that matched R but detected no P wave contributes its `0` "not detected" sentinel to the P columns **as a value**, dragging the consensus P/T positions toward zero. Latent on the QRS-only path (every P/T column is 0 in every lead, so the median is 0 regardless) and **live at `Annotate_ECG_Multi.m:138`** once `T_Detection` and `P_Detection` have run — i.e. it is **Stage 10's problem, found in Stage 5**. Replicated; no fix, because what the consensus P position *should* be when half the leads found no P is a clinical judgement the source never makes. | replicated |
+| **B35** | `Sync_Beats.m:147` / `Sync_Channels.m:150` | **NEW (Stage 5). The stage's headline.** A channel that did **not** detect a beat is handed `M(end,:)` — the cross-channel **median row** — as its own row. So `FPT_Cell{i}`, documented as "the FPT table of every channel", silently carries fiducial points that channel never produced, and per-lead amplitude/interval features (Stage 10) will read them as if they were measurements. **It is invisible to `FPT_MultiChannel`:** measured, turning the fabrication off leaves `Sync_Beats`' first output **bit-identical on all 218 corpus records**. Fires 15× on incartdb__I01, 8× on qtdb__sel104, 2× on mitdb__106 — and **0× on `example10s`**, the one record PORTING-PLAN §7's gate named (E24). Replicated; no fix (it is the source's design, not a slip). | replicated |
+| **B36** | `Annotate_ECG_Multi.m:80-84` | **NEW (Stage 5).** The supplied-FPT validation is broken in **both** directions, and both were measured. `:80`'s `size(FPT,2)<13 && size(FPT,1)>=1` means a **0-row** table never trips the size check however narrow it is — so a 0×3 table falls through to `:82`'s `FPT(:,6)` and dies with **`MATLAB:badsubscript` at `:82`** instead of the perfectly good message written for it one line above. And `:82`'s `~all(FPT(:,6)>0)` is `~true` for an empty table, because **`all([])` is `true`** — so a 0×13 table validates **vacuously** and sails into the pipeline. Both replicated; a guard would be a fix, and it would break parity on an input a user trivially produces (`QRS_Detection` returns `[]` on a flat lead). | replicated |
+| **B37** | `Sync_Beats.m:168` | **NEW (Stage 5).** `FPT_Synced(:,1:12)=M(ind,1:12)` permutes columns 1–12 and leaves **column 13 in `M`'s original, unsorted order**. Same copy-paste lineage as B2. **It cannot bite in `Sync_Beats`**, because `:142` hard-codes column 13 to `0` and permuting a column of zeros is the identity — so this is not a missing fixture, it is an impossibility, and `test_column_13_is_always_zero` pins the *reason*. The only function that ever writes a class is `Sync_Channels`, which cannot run (B1). Latent forever, unless someone completes `Sync_Class`. | **dead** |
 | **B32** | `QRS_Detection.m:323-328` / `Check_R_Peaks_Multi.m:132-137` | **NEW (Stage 4).** `Ind_QRS_normal` is empty for **any record with fewer than 5 beats** — `find(index)` yields at most N−2 entries, `+1`, and then `(2:end-1)` needs three of them to survive. MATLAB then walks off a cliff, quietly: `quantile([])` is NaN → the IQR mask is all-false → `QRS_Matrix_selected` is empty → `:324` takes the `mean(QRS_Matrix, 2)` fallback **of a (2·WB+1, 0) matrix**, which is a column of NaN → `R_type = sign(NaN) = NaN` → `if R_type>=0` at `:352` is **false** → every biphasic beat silently takes the **negative** arm, whatever the lead's actual polarity. Same class as B23. Not exotic: the committed snippet `snippets_fpt/mitdb__106.npz` carries a **4-beat** FPT. **No fix behind the flag** — see below. | replicated |
 | **B33** | `Check_R_Peaks_Multi.m:124` / `QRS_Detection.m:315` | **NEW (Stage 4).** The ±WB template window `signal(R−WB : R+WB)` is **not bounds-checked**. In `QRS_Detection` the head is protected by the `:274-277` trim and the tail *only* by B5 — which tests the wrong end and therefore never fires. `Check_R_Peaks_Multi` clamps **neither** end and takes a **caller-supplied** FPT, so it is genuinely reachable. **Measured: throws `MATLAB:badsubscript` at `Check_R_Peaks_Multi:124`**, in both directions (see the probe table). | replicated |
+
+---
+
+## Verified against MATLAB during Stage 5
+
+Each executed on R2026a and committed under `tests/goldens/stage5/`.
+
+| Probe | MATLAB behaviour (measured) |
+|---|---|
+| `Sync_Channels({FPT}, fs)` — one channel | **does not throw**: returns `FPT_Cell{1}` verbatim (the `:51-56` exit) |
+| `Sync_Channels` — 5 channels, nothing clears the vote | **does not throw**: returns `[]` (the `:161-165` exit; `:143` is never reached) |
+| `Sync_Channels` — any input where a beat is accepted | throws `MATLAB:UndefinedFunction` **at `Sync_Channels:143`** (B1) |
+| `Annotate_ECG_Multi(sig, fs, 'QRS', FPT, 'extra')` | throws, **empty identifier**, `'Number of optional must not be more than 2'` (`:86`) |
+| `Annotate_ECG_Multi(sig, fs, 'QRSX')` | throws, **empty identifier**, `'ECG waves to detect not recognized'` (`:91`) |
+| `Annotate_ECG_Multi(sig, fs, 'QRS', zeros(3,5))` | throws, **empty identifier**, `'FPT table does not have the correct size'` (`:81`) |
+| `Annotate_ECG_Multi(sig, fs, 'QRS', zeros(0,3))` | throws **`MATLAB:badsubscript` at `:82`** — B36, direction 1 |
+| `Annotate_ECG_Multi(sig, fs, 'QRS', zeros(0,13))` | **does not throw** — B36, direction 2: `all([])` is `true`, validation is vacuous |
+
+All four hand-written `error('...')` calls produce an **empty `MException` identifier** (the
+one-argument form of `error`), so the message text is the only thing that distinguishes
+them. `MatlabValueError` carries `identifier == ""` and the tests assert the message.
+
+---
+
+## Stage 5 findings
+
+### ★★ Gate C — which gate catches which defect, measured
+
+Stage 4's lesson (E21) was that *"the gate is exact on the final output" does not imply "the
+gate constrains the code that produced it."* So every defect `Sync_Beats` carries was
+**sabotaged in-tree** and every gate re-run. The numbers are counts of *records or fixtures
+that go red*, not estimates:
+
+| Sabotage | deep MC (218) | Tier-1 MC (5) | Tier-1 Cell (5) | unit MC (14) | unit Cell (14) |
+|---|---|---|---|---|---|
+| `mround` → `np.round` | **202** | 5 | 1 | 6 | 2 |
+| vote `>=` → `>` | **20** | 2 | 2 | 2 | 2 |
+| `Check_Small_RR` → no-op | **7** | 2 | 2 | 1 | 1 |
+| **E23**: `pos_mat` 0-based | **4** | 0 | 0 | 1 | 1 |
+| `Time_Limit` `<=` → `<` | **1** | 0 | 0 | 1 | 1 |
+| **B30** repaired (in isolation) | **1** | 0 | 0 | 1 | 1 |
+| **B35**: no fabricated row | **0** | 2 | 3 | 0 | 4 |
+| `Check_Position_ECG_Waves` → no-op | **0** | **0** | **0** | 1 | 1 |
+| `unique()` dropped | **0** | 0 | 0 | 0 | 1 |
+| `argsort_stable` → `np.argsort` | **0** | **0** | **0** | **0** | **0** |
+| **B37**: permute all 13 columns | **0** | **0** | **0** | **0** | **0** |
+
+Four things fall out of it, and three were not in the plan.
+
+**1. The 218-record corpus net is blind to B35.** The fabricated row (`:147`) writes
+`FPT_Cell_Synced` and *cannot* write `FPT_Synced`. Turn it off and `Sync_Beats`' first output
+is bit-identical on **every corpus record**. PORTING-PLAN §7's gate — "`FPT_MultiChannel` and
+every `FPT_Cell{i}` … on the 12-lead record" — named the right outputs but one record, and
+**that record is the one where B35 never fires** (E24). A gate built on `FPT_MultiChannel`
+alone would have passed a port that never implemented B35 at all. This is E21 one level up,
+and it is the entire reason Stage 5 banks `Sync_Beats`' *second* output.
+
+**2. `Check_Position_ECG_Waves` is a no-op on every QRS-only table**, so no real record —
+Tier 1 or Tier 2 — can tell whether it runs. Only `sync_beats__check_position_{noop,removes}`
+can. Exactly the E17 pattern: *"we have goldens for f" and "our goldens exercise f's
+interesting branch" are different claims.*
+
+**3. `argsort_stable` is not pinned by anything, and cannot be.** Both `:167`'s stable sort
+and `:173`'s `unique` matter only when two accepted beats carry the **same consensus R** —
+and **0 of 218 corpus records ever do**. `sync_beats__duplicate_consensus_r` reaches `unique`
+(channel 2 carries a doubled beat whose second copy survives the deletion pass and re-votes
+into an identical R). It does **not** separate `argsort_stable` from `np.argsort`: NumPy's
+default sort is unstable *in general*, but `M`'s R column arrives **nearly sorted** (beats are
+appended in time order) and NumPy's introsort coincides with a stable sort on nearly-sorted
+input. No input this algorithm can produce separates them. `argsort_stable` stays because
+MATLAB guarantees stability and it costs nothing — **not** because a test proves it necessary,
+and `test_argsort_stable_and_unique_are_not_pinned_by_real_data` says so out loud.
+(A first attempt used a 5-row fixture and proved nothing at all: NumPy's quicksort falls back
+to *insertion sort* below 16 elements, and insertion sort is stable. A fixture that is
+*almost* big enough is a fixture that lies.)
+
+**4. B37 is unexercisable, not untested.** Column 13 is hard-coded to `0` at `:142`, so
+permuting it is the identity. Pin the reason, not the bug.
+
+### ★★ E23 — the Stage-3 port shipped a bug, and 743 tests could not see it
+
+`Sync_R_Peaks.m:118` reads
+
+```matlab
+FPT_Cell{j}(pos_mat(pos_mat(:,j) > 0, j), :) = [];
+```
+
+`pos_mat` holds MATLAB's **1-based** row numbers, and `> 0` is therefore its *"was this beat
+matched"* predicate — `0` is the no-match fill. **Stage 3 stored 0-based positions and kept
+the `> 0` test**, so the beat that matched at **row 1** read as unmatched and was never
+deleted. That is a *port* bug, not a MATLAB one — the first one this project has shipped.
+
+**Nothing caught it.** On real data `unique` launders it: the undeleted beat is re-matched on
+the next outer pass, emits a *duplicate* consensus row, and `unique` collapses it. Measured:
+**0 of 1848 corpus lead-tables** diverge inside `QRS_Detection`, and Stage 4's entire
+525-test suite — including the 218-record sweep — stayed green with the bug in place.
+
+It is *not* laundered in `Sync_Beats`, where the leads genuinely disagree: **4 of 218 records**
+diverge. And `sync_beats__posmat_first_row` defeats the laundering outright — channel 2's
+*first* beat is a late one, so the re-matched leftover emits a median two samples off the
+consensus and `unique` has nothing to collapse. **MATLAB: `R = [500 4998 5802 6602 7402]`. The
+0-based port: `4996`.**
+
+Fixed in `sync_r_peaks.py` and correct by construction in `sync_beats.py` and
+`sync_channels.py`. Stage 4's full gate stays green after the fix, which is the proof that the
+bug was masked rather than absent.
+
+**The lesson, and it is a new one:** *a green gate over 218 records tells you the port and
+MATLAB agree on those 218 records.* It says nothing about a code path whose error a later
+stage of the same algorithm silently repairs. `unique` was that repair. Ask what in the
+pipeline could be *absorbing* an error, and aim a fixture at it.
+
+### B30's repair is almost invisible — and the fixture written for the bug cannot see it
+
+`matched_but_rejected` shows the destruction plainly: five channels, a beat in two of them,
+`V = 0.4`, and B30 deletes it from both. But `fixed` mode returns a **bit-identical table** on
+that fixture. Not deleting the beat only means it survives to be *reconsidered* on the next
+pass — where it is present in the same two channels of five, scores `V = 0.4` again, and is
+rejected again. Repairing the deletion changes nothing that reaches an output.
+
+Measured, in isolation: the repair changes **1 of 218** corpus records and **0 of 5** Tier-1
+records. So until `sync_beats__b30_repair_visible` existed the `fixed` branch had **no gate at
+all**.
+
+What reaches it is a **chain**. The beat sits at 5000 / 5100 / 5190 in channels 1/2/3 — each
+within 100 ms of its neighbour, but channels 1 and 3 are 190 ms apart and cannot see each
+other. Reference channel 1 scores it `V = 0.4`, and B30 deletes it from channels 1 **and 2** —
+destroying the middle lead's copy, which is the only one that can see both others. Had it
+survived to be the reference it would have scored `V = 0.6` and been accepted. MATLAB: 4 beats.
+Repaired: 5, the recovered beat landing at 5100.
+
+**A measurement trap worth recording:** the first attempt measured B30's repair by flipping
+`set_fidelity("fixed")` globally, which *also* flips **B6 inside `Check_Small_RR`**. That
+showed 6 of 218 records changing, and every one of them was 2-lead — i.e. exactly E17's
+`Check_Small_RR` records. The number was entirely B6's. Measuring one bug's repair through
+another's is how a confounded figure gets into a register; the tests now patch
+`strict_matlab` in `sync_beats`' own namespace so the two cannot mix.
+
+### D7 — the two-channel vote is vacuous, on 83 of the 218 corpus records
+
+`comp_mat(i,n)` is always 1 — a beat always matches itself — so with `N_Channels == 2` the
+self-vote alone gives `V = 0.5`, and `:128`'s `>=` accepts it. **Every beat of every lead is
+accepted, including one the other lead never saw.** The "synchronization" degenerates to a
+union. Not a defect the source can be said to have *made* (the `>=` is deliberate), but it
+means the vote does no work at all on MITDB, QTDB, EDB and NSTDB — **83 of 218 records** —
+and any claim that ECGdeli "votes across channels" is false for half the corpus.
+Pinned by `sync_beats__two_channel_vacuous_vote`.
+
+### D10 — the single-channel return skips *every* check, not just the vote
+
+`Sync_Beats.m:50-55` returns `FPT_Cell{1}` verbatim: no `Check_Small_RR`, no
+`Check_Position_ECG_Waves`, no `< 3` guard. A one-lead signal is therefore systematically
+*less* cleaned than a two-lead one. The fixture's input carries a 100 ms RR interval **and** a
+beat whose T peak precedes its own R; both survive untouched. (Stage 3 recorded the same
+asymmetry for `Sync_R_Peaks`; it is all three siblings.)
+
+### D2 — `'QRS'` runs `Sync_Beats` twice, and that is the specification
+
+`Annotate_ECG_Multi`'s per-lead loop (`:124-135`) calls neither detector for `'QRS'`, so
+`:138` re-syncs tables `:117` already synced. It is tempting to call that redundant. It is not
+*obviously* redundant — the fabricated rows (B35) feed the second pass's medians, so a second
+pass **could** move the table. MATLAB banked both (`MC_single` = the `:117` pass alone, `MC` =
+the real entry point) and the port asserts idempotence against ground truth rather than
+assuming it. It holds on all five Tier-1 records. If a future record breaks it, that is a
+finding — not a bug, and not a licence to skip the call.
 
 ---
 

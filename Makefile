@@ -74,12 +74,13 @@ instrument-inert: instrument ## G-instr-2: pristine / instr-off / instr-on give 
 MANIFEST := data/manifest.json
 
 .PHONY: goldens
-goldens: instrument-verify ## Tier-1 + compat + FIR taps + crash paths + filtering + stage 4 (minutes of MATLAB)
+goldens: instrument-verify ## Tier-1 + compat + FIR taps + crash paths + filtering + stages 3-5 (minutes of MATLAB)
 	$(MATLAB) -batch "addpath('tools/matlab'); gen_compat_goldens"
 	$(MATLAB) -batch "addpath('tools/matlab'); gen_crash_goldens"
 	$(MATLAB) -batch "addpath('tools/matlab'); gen_filter_goldens"
 	$(MATLAB) -batch "addpath('tools/matlab'); gen_stage3_goldens"
 	$(MATLAB) -batch "addpath('tools/matlab'); gen_stage4_goldens"
+	$(MATLAB) -batch "addpath('tools/matlab'); gen_stage5_goldens"
 	$(MAKE) mat2npz
 
 .PHONY: goldens-deep

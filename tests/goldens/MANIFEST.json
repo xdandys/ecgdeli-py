@@ -420,6 +420,138 @@
       "bytes": 21208,
       "committed": true,
       "sha256": "78c3a7693f9ca80d94347a2a62a82d4da337b2317e864c3e3556eea184922b15"
+    },
+    "stage5/annotate_errors.npz": {
+      "arrays": 81,
+      "bytes": 21536,
+      "committed": true,
+      "sha256": "ad8f509a9359732a4350e9f9c13b826d5c7d6144935e6bfe4c5fda1601c5e38f"
+    },
+    "stage5/annotate_qrs__example10s.npz": {
+      "arrays": 42,
+      "bytes": 932574,
+      "committed": true,
+      "sha256": "7b358a3ea7f62293d3d8e809e49e45dedfcbd6096053f630f211c81b370baf34"
+    },
+    "stage5/annotate_qrs__incartdb__I01.npz": {
+      "arrays": 42,
+      "bytes": 251316,
+      "committed": true,
+      "sha256": "72ed6a68d87a42315f4d8e7dc759671cc232ae74c498cb7ea35ba1e92c9fa7bf"
+    },
+    "stage5/annotate_qrs__mitdb__106.npz": {
+      "arrays": 12,
+      "bytes": 58594,
+      "committed": true,
+      "sha256": "fd37eb82791452e9a15b5dda5fec2fee8c98542650c53e574fcfbe2a4caee66d"
+    },
+    "stage5/annotate_qrs__ptbxl__records500_00000_00001_hr.npz": {
+      "arrays": 42,
+      "bytes": 241093,
+      "committed": true,
+      "sha256": "10a6b8c41bda113691fe54a0be5d3e208c013c459b45c553ff1ab9a63ee6cdc8"
+    },
+    "stage5/annotate_qrs__qtdb__sel104.npz": {
+      "arrays": 12,
+      "bytes": 41873,
+      "committed": true,
+      "sha256": "535ae48a986227d48a8feba0cea27df8f54a851cd7e1b37d5a615e1f2dbb8195"
+    },
+    "stage5/sync_beats__b30_repair_visible.npz": {
+      "arrays": 14,
+      "bytes": 3004,
+      "committed": true,
+      "sha256": "fce95976a8eef62d13254e8c6e2e8943764b0ce253ffe07f75192b13669102a7"
+    },
+    "stage5/sync_beats__check_position_noop.npz": {
+      "arrays": 8,
+      "bytes": 1692,
+      "committed": true,
+      "sha256": "30f4b1f19f8df8bb717b5aa861bfb61b39b5e894c820b82f3245f8aa9179b404"
+    },
+    "stage5/sync_beats__check_position_removes.npz": {
+      "arrays": 8,
+      "bytes": 1779,
+      "committed": true,
+      "sha256": "b51f3ceb52ced71e0a3354e4b368478d3a7d318b3acd616bb854b99eca708d5d"
+    },
+    "stage5/sync_beats__duplicate_consensus_r.npz": {
+      "arrays": 8,
+      "bytes": 2293,
+      "committed": true,
+      "sha256": "e9350c8872cab4572127c6c107b06a2cf30fab270d73d239a5f010f3bff9c357"
+    },
+    "stage5/sync_beats__empty_channel.npz": {
+      "arrays": 10,
+      "bytes": 2106,
+      "committed": true,
+      "sha256": "bfd035e7d95837802476dfb576e5be16f2d7e059f48038660f6345e0ecc3492b"
+    },
+    "stage5/sync_beats__fabricated_row.npz": {
+      "arrays": 10,
+      "bytes": 2118,
+      "committed": true,
+      "sha256": "866bb4ca9f1b2399b80207c0a508432e35fc0fa02213737af71606e4ad48fc25"
+    },
+    "stage5/sync_beats__matched_but_rejected.npz": {
+      "arrays": 14,
+      "bytes": 3004,
+      "committed": true,
+      "sha256": "c2da5479736a731f9575c89be098fccc22f8fe5045167107c790a164a0da2946"
+    },
+    "stage5/sync_beats__no_beat_accepted.npz": {
+      "arrays": 14,
+      "bytes": 2841,
+      "committed": true,
+      "sha256": "170068d86d5e363d4475e30b59de3d2cce5051b13eff5604a6787c08f4826ddf"
+    },
+    "stage5/sync_beats__posmat_first_row.npz": {
+      "arrays": 7,
+      "bytes": 1484,
+      "committed": true,
+      "sha256": "c62ea953edb3b09c6111dcd9cd6e7cbe58fb4f297a3f49a59c869df49727dbb7"
+    },
+    "stage5/sync_beats__single_channel.npz": {
+      "arrays": 6,
+      "bytes": 1327,
+      "committed": true,
+      "sha256": "316e443fe4899f732709abf6803df79ca84568fb334878b782f601fcbccb6230"
+    },
+    "stage5/sync_beats__small_rr_propagation.npz": {
+      "arrays": 10,
+      "bytes": 2131,
+      "committed": true,
+      "sha256": "2bacbcdfbda1928bd89e8667c34c8d64c62c7a26110106ac73c917c21a777210"
+    },
+    "stage5/sync_beats__time_limit_boundary.npz": {
+      "arrays": 10,
+      "bytes": 2131,
+      "committed": true,
+      "sha256": "c25dc381736991e6d1cf1d4dcb15f4698cd42ce83f6c7c2176496d4d46825716"
+    },
+    "stage5/sync_beats__too_few_beats.npz": {
+      "arrays": 8,
+      "bytes": 1627,
+      "committed": true,
+      "sha256": "fcd96c379faa122871b74449dd362c57261f18cf0ca38f5c4252e259467b3541"
+    },
+    "stage5/sync_beats__two_channel_vacuous_vote.npz": {
+      "arrays": 8,
+      "bytes": 1694,
+      "committed": true,
+      "sha256": "0b069cf6b6f4ca2957ee6273e73b43c8f058b0205eeea5046c41ef52ff05b465"
+    },
+    "stage5/sync_channels.npz": {
+      "arrays": 20,
+      "bytes": 5195,
+      "committed": true,
+      "sha256": "59050c38a1afd564c07fdff606724e328bfd8d88e0cff05a35f54872cd943ba3"
+    },
+    "stage5/sync_r_peaks__posmat_first_row.npz": {
+      "arrays": 7,
+      "bytes": 1484,
+      "committed": true,
+      "sha256": "c62ea953edb3b09c6111dcd9cd6e7cbe58fb4f297a3f49a59c869df49727dbb7"
     }
   },
   "local_goldens": {

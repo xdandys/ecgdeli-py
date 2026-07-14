@@ -75,7 +75,13 @@ def Sync_R_Peaks(FPT_Cell: Sequence[ArrayLike], samplerate: float) -> tuple[F64,
                 pos = int(np.argmin(dt))
                 if float(dt[pos]) <= _TIME_LIMIT_MS:
                     comp_mat[i, j] = 1
-                    pos_mat[i, j] = pos
+                    # `:97`. pos_mat holds MATLAB's **1-based** row number, and it must:
+                    # `:118` uses `pos_mat(:,j) > 0` as the "was this beat matched" test,
+                    # and 0 is its "no match" fill. Store 0-based positions here and the
+                    # beat that matched at row 1 reads as unmatched and is never deleted.
+                    # See E23 -- that was this port's own bug, not MATLAB's, and it stood
+                    # green through all of Stage 4.
+                    pos_mat[i, j] = pos + 1
                     samp_point_r_mat[i, j] = cells[j][pos, _R_COLUMN]
 
             voted = comp_mat[i, :] == 1
@@ -95,7 +101,7 @@ def Sync_R_Peaks(FPT_Cell: Sequence[ArrayLike], samplerate: float) -> tuple[F64,
                 for lead in range(n_channels):
                     if comp_mat[i, lead]:
                         own: F64 = np.zeros(_N_COLUMNS, dtype=np.float64)
-                        own[_R_COLUMN] = cells[lead][pos_mat[i, lead], _R_COLUMN]
+                        own[_R_COLUMN] = cells[lead][pos_mat[i, lead] - 1, _R_COLUMN]
                         synced[lead].append(own)
                     else:
                         synced[lead].append(row.copy())
@@ -108,7 +114,7 @@ def Sync_R_Peaks(FPT_Cell: Sequence[ArrayLike], samplerate: float) -> tuple[F64,
         for j in range(n_channels):
             hit = pos_mat[:, j] > 0
             if bool(np.any(hit)):
-                cells[j] = np.delete(cells[j], pos_mat[hit, j], axis=0)
+                cells[j] = np.delete(cells[j], pos_mat[hit, j] - 1, axis=0)
 
     # PARITY(B3): `:122-123`. Both siblings guard here -- `Sync_Beats.m:158` and
     # `Sync_Channels.m:161` are byte-for-byte `if isempty(M) ... FPT_Synced=[]; return`.

@@ -36,6 +36,7 @@ ROUTES: dict[str, tuple[Path, bool]] = {
     "snippets": (GOLDENS / "snippets_fpt", True),
     "stage3": (GOLDENS / "stage3", True),
     "stage4": (GOLDENS / "stage4", True),
+    "stage5": (GOLDENS / "stage5", True),
     "filtering": (FULL / "filtering", False),
     "deep": (FULL / "deep", False),
     "broad": (FULL / "broad", False),

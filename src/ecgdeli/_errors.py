@@ -23,7 +23,7 @@ type is there for everyone else.
 
 from __future__ import annotations
 
-__all__ = ["MatlabError", "MatlabIndexError", "MatlabUndefinedError"]
+__all__ = ["MatlabError", "MatlabIndexError", "MatlabUndefinedError", "MatlabValueError"]
 
 
 class MatlabError(Exception):
@@ -53,4 +53,15 @@ class MatlabUndefinedError(MatlabError, NameError):
 
     B7 (``QRS_Detection.m:156``, ``rms_Dx_base`` never preallocated) and B1
     (``Sync_Channels.m:143``, ``Sync_Class`` does not exist) both land here.
+    """
+
+
+class MatlabValueError(MatlabError, ValueError):
+    """A hand-written ``error('...')`` -- an argument the function rejected on purpose.
+
+    ``Annotate_ECG_Multi.m:81``, ``:83``, ``:86`` and ``:91`` are the four in scope. They
+    call the one-argument form of ``error``, which produces an ``MException`` with an
+    **empty identifier** -- measured, and pinned in ``stage5/annotate_errors``. So these
+    raise with ``identifier == ""``, and the message text is the only thing that
+    distinguishes them. That is MATLAB's choice, not ours, and the tests assert the message.
     """
