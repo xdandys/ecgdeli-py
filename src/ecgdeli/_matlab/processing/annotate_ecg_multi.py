@@ -1,8 +1,8 @@
 """Port of ``ECG_Processing/Annotate_ECG_Multi.m`` -- the toolbox's entry point.
 
 Detect per lead, vote across leads, delineate per lead, vote again. Stage 5 wires the
-``'QRS'`` path end to end; the flags that need ``T_Detection`` or ``P_Detection`` raise
-:class:`NotImplementedError` until Stages 7 and 8 land.
+``'QRS'``, ``'QRST'`` and ``'T'`` paths end to end. The flags that need ``P_Detection``
+raise :class:`NotImplementedError` until Stage 8 lands.
 
 Two structural facts worth knowing before reading the code, because both look like
 mistakes and neither is:
@@ -31,6 +31,7 @@ from ecgdeli._errors import MatlabIndexError, MatlabValueError
 from ecgdeli._matlab.processing.check_r_peaks_multi import Check_R_Peaks_Multi
 from ecgdeli._matlab.processing.qrs_detection import QRS_Detection
 from ecgdeli._matlab.processing.sync_beats import Sync_Beats
+from ecgdeli._matlab.processing.t_detection import T_Detection
 from ecgdeli.compat import F64
 
 #: `Annotate_ECG_Multi.m:89-92`. Exactly eight, and `strcmp` makes them case-sensitive.
@@ -108,15 +109,10 @@ def Annotate_ECG_Multi(
     if process_flag not in _FLAGS:
         raise MatlabValueError("", "ECG waves to detect not recognized")
 
-    if process_flag in _T_FLAGS or process_flag in _P_FLAGS:
-        need = []
-        if process_flag in _T_FLAGS:
-            need.append("T_Detection (Stage 7)")
-        if process_flag in _P_FLAGS:
-            need.append("P_Detection (Stage 8)")
+    if process_flag in _P_FLAGS:
         raise NotImplementedError(
-            f"process_flag={process_flag!r} needs {' and '.join(need)}, which is not ported "
-            f"yet. Stage 5 wires the 'QRS' path only. Use process_flag='QRS'."
+            f"process_flag={process_flag!r} needs P_Detection (Stage 8), which is not ported "
+            f"yet. Stage 7 wires 'QRS', 'QRST' and 'T'."
         )
 
     # `:97-109`. QRS detection, or re-checking against a supplied FPT, lead by lead.
@@ -156,8 +152,18 @@ def Annotate_ECG_Multi(
 
     # `:124-135`. T first, then P, per lead. For 'QRS' both `if`s are false for every lead,
     # so this loop does nothing at all -- which is exactly why `:138` below re-syncs tables
-    # that are already synced. Stages 7 and 8 fill this in; the guard above means we cannot
-    # silently reach here with a flag we do not implement.
+    # that are already synced.
+    #
+    # Note WHICH table T_Detection is handed: `fpt_cell[i]` AFTER `:117`'s Sync_Beats, not
+    # the raw per-lead QRS_Detection output. The two differ -- Sync_Beats fabricates a
+    # cross-channel median row for beats a lead missed (B35) -- so a "tidier" pipeline that
+    # detected T straight off the per-lead table would silently annotate a different set of
+    # beats. It is also why Stage 7's Tier-2 gate reconstructs T's input FPT from the
+    # `@exit` checkpoint rather than from `QRS_Detection__exit`.
+    for i in range(noc):
+        if process_flag in _T_FLAGS:  # `:127`
+            fpt_cell[i] = T_Detection(sig[:, i], fs, fpt_cell[i])  # `:128`
+        # `:132-134`. P_Detection lands in Stage 8; the guard above keeps us out of here.
 
     # `:138`. Unconditional, and the second Sync_Beats of the 'QRS' path. See the module
     # docstring: this is not redundant work to be optimised away, it is the specification.

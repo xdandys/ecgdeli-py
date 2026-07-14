@@ -37,7 +37,7 @@ from numpy.typing import ArrayLike
 
 from ecgdeli._errors import MatlabIndexError
 from ecgdeli._fidelity import strict_matlab
-from ecgdeli.compat import F64, mlinspace, mround
+from ecgdeli.compat import F64, mlinspace, mmedian, mround
 
 #: `Remove_QRS_single.m:88`. Seven, not `Remove_PQRS`'s six.
 _SIGMOID_SPAN = 7.0
@@ -106,7 +106,7 @@ def Remove_QRS_single(signal: ArrayLike, samplerate: float, FPT: ArrayLike) -> t
         if not fpt[i, 6]:
             Remove_R = int(mround(60e-3 * samplerate))
         else:
-            offs = float(np.median(fpt[:, 6] - fpt[:, 5]))
+            offs = mmedian(fpt[:, 6] - fpt[:, 5])
             Remove_R = int(mround(offs + 40e-3 * samplerate))
 
         # `:86-89`.

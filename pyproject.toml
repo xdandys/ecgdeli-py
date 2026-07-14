@@ -60,7 +60,13 @@ select = ["E", "F", "I", "N", "UP", "B", "SIM", "NPY", "RUF"]
 # name in the .m file.
 "tools/matlab/tally_stage4.py" = ["N803", "N806"]
 "tools/matlab/sabotage_stage6.py" = ["N803", "N806"]
+"tools/matlab/sabotage_stage7.py" = ["N803", "N806"]
+"tools/matlab/tally_stage7.py" = ["N803", "N806"]
 "tests/test_qrs_detection.py" = ["N803", "N806"]
+# Stage 7. Same reason -- plus N802, because `test_..._the_only_dIso_ever_observed` names the
+# MATLAB variable whose ABSENCE from all 1849 corpus checkpoints is the finding. Spelling it
+# `d_iso` would cut the one link between the test and the thing it is about.
+"tests/test_t_detection.py" = ["N802", "N803", "N806"]
 
 # ---------------------------------------------------------------- mypy
 [tool.mypy]

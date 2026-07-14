@@ -6,7 +6,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from ecgdeli._matlab.filtering.isoline_correction import Isoline_Correction
-from ecgdeli.compat import F64, mpchip, mround
+from ecgdeli.compat import F64, mmedian, mpchip, mround
 
 
 def ECG_Baseline_Removal(
@@ -56,7 +56,7 @@ def ECG_Baseline_Removal(
             # samples than leads. A recording shorter than its lead count would clamp
             # against the lead count instead. Faithful, and inert for any real signal.
             rightInt = min(center[i] + window_half_length, max(L, NCH))
-            baseline_points[i] = np.median(sig[leftInt - 1 : rightInt, j])
+            baseline_points[i] = mmedian(sig[leftInt - 1 : rightInt, j])
 
         baseline[:, j] = mpchip(
             center.astype(np.float64),

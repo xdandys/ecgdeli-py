@@ -12,6 +12,7 @@ from ecgdeli._matlab.processing.remove_qrst import Remove_QRST
 from ecgdeli._matlab.processing.sync_beats import Sync_Beats
 from ecgdeli._matlab.processing.sync_channels import Sync_Channels
 from ecgdeli._matlab.processing.sync_r_peaks import Sync_R_Peaks
+from ecgdeli._matlab.processing.t_detection import T_Detection
 
 __all__ = [
     "Annotate_ECG_Multi",
@@ -25,5 +26,6 @@ __all__ = [
     "Sync_Beats",
     "Sync_Channels",
     "Sync_R_Peaks",
+    "T_Detection",
     "l_operator",
 ]

@@ -10,7 +10,7 @@ from numpy.typing import ArrayLike
 from ecgdeli._errors import MatlabIndexError
 from ecgdeli._fidelity import strict_matlab
 from ecgdeli._matlab.processing.check_small_rr import Check_Small_RR
-from ecgdeli.compat import F64, argsort_stable, mround
+from ecgdeli.compat import F64, argsort_stable, mmedian, mround
 
 #: `Sync_R_Peaks.m:64`. Two R peaks from different channels are the same beat if they are
 #: within this many milliseconds of each other.
@@ -89,7 +89,7 @@ def Sync_R_Peaks(FPT_Cell: Sequence[ArrayLike], samplerate: float) -> tuple[F64,
                 # `:105`. mround, not np.round: an even number of voting channels makes the
                 # median a .5 constantly, and that is exactly where banker's rounding and
                 # MATLAB's round-half-away-from-zero part company.
-                rpos = float(mround(float(np.median(samp_point_r_mat[i, voted]))))
+                rpos = float(mround(mmedian(samp_point_r_mat[i, voted])))
 
                 row: F64 = np.zeros(_N_COLUMNS, dtype=np.float64)
                 row[_R_COLUMN] = rpos

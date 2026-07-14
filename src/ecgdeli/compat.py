@@ -60,6 +60,7 @@ __all__ = [
     "mink",
     "mlinspace",
     "mmax2",
+    "mmedian",
     "mmin2",
     "mnanmean",
     "mpadarray",
@@ -329,6 +330,47 @@ def mnanmean(x: npt.ArrayLike) -> float:
     v = _vec(x)
     v = v[~np.isnan(v)]
     return float("nan") if v.size == 0 else float(v.mean())
+
+
+@overload
+def mmedian(x: npt.ArrayLike, axis: None = ...) -> Any: ...
+@overload
+def mmedian(x: npt.ArrayLike, axis: int) -> F64: ...
+
+
+def mmedian(x: npt.ArrayLike, axis: int | None = None) -> Any:
+    """MATLAB ``median``: NaN on an empty vector, **silently**, and NaN-propagating.
+
+    Two departures from NumPy, and B23 rides on the first:
+
+    * ``median(zeros(0,1))`` is NaN in MATLAB. ``np.median([])`` is also NaN -- but it
+      emits ``RuntimeWarning: Mean of empty slice``, so under ``-W error`` the port raises
+      where MATLAB shrugs. ``T_Detection.m:253`` takes the median of an IQR selection that
+      is **empty on 178 of the 1849 corpus lead-records**, which is the whole of B23:
+      ``sign(NaN + NaN + NaN + NaN)`` is NaN, ``if T_type > 0`` is then *false*, and every
+      beat silently takes the negative-T arm.
+    * ``median`` does **not** omit NaN (unlike ``min``/``max``/``quantile``, which do), so a
+      single NaN poisons the result. That is deliberate here and must not be "fixed" into
+      ``nanmedian``.
+
+    ``axis`` mirrors :func:`mvar`/:func:`mstd`: omit it for MATLAB's vector ``median(v)``,
+    pass ``axis=0`` for its column-wise ``median(M)``. Both ``Sync_Beats`` and
+    ``Sync_Channels`` take the column-wise form over the voting channels.
+
+    Banked in ``goldens/stage7/matlab_semantics.npz`` and ``goldens/compat/mmedian.npz``.
+    """
+    if axis is None:
+        v = _vec(x)
+        if v.size == 0:
+            return float("nan")
+        return float(np.median(v))
+
+    m = np.asarray(x, dtype=np.float64)
+    if m.shape[axis] == 0:
+        empty: F64 = np.full(np.delete(m.shape, axis), np.nan, dtype=np.float64)
+        return empty
+    out: F64 = np.asarray(np.median(m, axis=axis), dtype=np.float64)
+    return out
 
 
 # --------------------------------------------------------------------------------------

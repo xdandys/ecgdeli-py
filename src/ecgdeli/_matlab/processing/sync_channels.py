@@ -38,7 +38,7 @@ from numpy.typing import ArrayLike
 from ecgdeli._errors import MatlabUndefinedError
 from ecgdeli._matlab.processing.check_position_ecg_waves import Check_Position_ECG_Waves
 from ecgdeli._matlab.processing.check_small_rr import Check_Small_RR
-from ecgdeli.compat import F64, argsort_stable, mround
+from ecgdeli.compat import F64, argsort_stable, mmedian, mround
 
 #: `Sync_Channels.m:66` / `:69` / `:197`. Identical to Sync_Beats'.
 _TIME_LIMIT_MS = 100.0
@@ -100,7 +100,7 @@ def Sync_Channels(FPT_Cell: Sequence[ArrayLike], samplerate: float) -> tuple[F64
             if float(voted.sum()) / n_channels >= _VOTING_THRESHOLD:  # `:130`
                 # `:131-142`. Identical to Sync_Beats' twelve medians, B34 and all.
                 row: F64 = np.zeros(_N_COLUMNS, dtype=np.float64)
-                row[:_WAVE_COLUMNS] = mround(np.median(samp[i, voted, :], axis=0))
+                row[:_WAVE_COLUMNS] = mround(mmedian(samp[i, voted, :], axis=0))
 
                 # PARITY(B1): `:143`.
                 #

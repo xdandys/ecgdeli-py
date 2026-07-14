@@ -400,6 +400,25 @@ S.empty_q  = quantile([], 0.5);      % NaN
 S.allnan_q = quantile([NaN; NaN], [0.25 0.5 0.75])';
 save(fullfile(out, 'mnanmean.mat'), '-struct', 'S', '-v7');
 
+%% ---------------------------------------------------------------- median
+% Added in Stage 7. T_Detection.m:253 and :256-261 take the median of an IQR
+% selection with NO empty-guard -- and that selection is EMPTY on 178 of the 1849
+% corpus lead-records. sign(NaN+NaN+NaN+NaN) is NaN, `if T_type>0` is then FALSE,
+% and every beat silently takes the negative-T arm. That is B23, and it rides
+% entirely on this call returning NaN *quietly*: numpy returns NaN too, but warns,
+% so under -W error the port would crash where MATLAB shrugs.
+%
+% Note the ASYMMETRY, which is why median needs its own primitive rather than being
+% waved through as "numpy agrees": quantile/min/max OMIT NaN, median PROPAGATES it.
+S = struct();
+S.empty_col      = median(zeros(0, 1));    % NaN, silently
+S.empty_2col     = median(zeros(0, 2));    % 1x0
+S.nan_propagates = median([NaN 1 2]);      % NaN -- median does NOT omit
+S.even_count     = median([1 2 3 4]);      % 2.5 -- the mean of the two middles
+S.odd_count      = median([3 1 2]);        % 2
+S.single         = median(7);              % 7
+save(fullfile(out, 'mmedian.mat'), '-struct', 'S', '-v7');
+
 fprintf('compat goldens -> %s\n', out);
 end
 

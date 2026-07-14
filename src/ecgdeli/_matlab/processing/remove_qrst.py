@@ -34,7 +34,7 @@ from numpy.typing import ArrayLike
 
 from ecgdeli._errors import MatlabIndexError, MatlabValueError
 from ecgdeli._matlab.processing._shared import poincare_score
-from ecgdeli.compat import F64, mlinspace, mmin2, mround, mstd
+from ecgdeli.compat import F64, mlinspace, mmedian, mmin2, mround, mstd
 
 #: `Remove_QRST.m:105,111,117`. The sigmoid is evaluated on [-6, 6]; `Remove_QRS_single.m:88`
 #: uses [-7, 7] for the same job. The two are not interchangeable.
@@ -113,7 +113,7 @@ def Remove_QRST(signal: ArrayLike, samplerate: float, FPT: ArrayLike) -> tuple[F
     # NaN. `mmin2` is INERT on every path that returns -- B41 throws before a NaN `rr_med`
     # can escape -- and that was measured, not assumed; see compat.mmin2 and PARITY Gate C.
     # It stays because the spelling is what the source says, not because it is load-bearing.
-    rr_med = float(np.median(np.diff(fpt[:, 5]))) if fpt.shape[0] > 1 else np.nan
+    rr_med = mmedian(np.diff(fpt[:, 5]))
     L1 = float(mround(mmin2(1 / 3 * rr_med, 500 / 1000 * samplerate)))
     L2 = float(mround(mmin2(2 / 3 * rr_med, 1000 / 1000 * samplerate)))
 
@@ -170,7 +170,7 @@ def Remove_QRST(signal: ArrayLike, samplerate: float, FPT: ArrayLike) -> tuple[F
         # NaN, which `mmin2` then discards in favour of the sample-rate cap.
         L1 = float(mround(mmin2(1 / 3 * rr_med, 500 / 1000 * samplerate)))
         sel = X[index, 1]
-        sel_med = float(np.median(sel)) if sel.size else np.nan
+        sel_med = mmedian(sel)
         L2 = float(mround(mmin2(2 / 3 * sel_med, 1000 / 1000 * samplerate)))
 
     # `:86-88`. `TemplateLength` and `posRpeak` are aliases; the whole block reduces to

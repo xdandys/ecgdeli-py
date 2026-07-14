@@ -83,16 +83,31 @@ def test_the_error_goldens_point_at_a_real_signal() -> None:
 # ------------------------------------------------------------------- the flag whitelist
 
 
-@pytest.mark.parametrize("flag", ["all", "PQRST", "PQRS", "QRST", "P", "T", "PT"])
-def test_flags_needing_t_or_p_are_not_ported_yet(flag: str) -> None:
-    """Seven of the eight flags need ``T_Detection`` or ``P_Detection``. Stages 7 and 8.
+@pytest.mark.parametrize("flag", ["all", "PQRST", "PQRS", "P", "PT"])
+def test_flags_needing_p_are_not_ported_yet(flag: str) -> None:
+    """Five of the eight flags still need ``P_Detection``. Stage 8.
 
-    A ``NotImplementedError`` that names the stage is the honest answer. Returning a
-    QRS-only table for ``process_flag='all'`` would be silently wrong -- and 'all' is the
-    **default**, so it is the flag a user reaches first.
+    Stage 7 landed ``T_Detection``, so ``'QRST'`` and ``'T'`` now run end to end (their
+    parity gate is ``test_t_detection.py::test_annotate_ecg_multi_qrst_end_to_end``). The
+    rest still raise, and a ``NotImplementedError`` that names the stage is the honest
+    answer: returning a T-only table for ``process_flag='all'`` would be silently wrong --
+    and ``'all'`` is the **default**, so it is the flag a user reaches first.
     """
-    with pytest.raises(NotImplementedError, match=r"Stage [78]"):
+    with pytest.raises(NotImplementedError, match=r"Stage 8"):
         _annotate(flag)
+
+
+@pytest.mark.parametrize("flag", ["QRST", "T"])
+def test_the_t_flags_now_run(flag: str) -> None:
+    """Stage 7's wiring: `:127-128` runs ``T_Detection`` per lead, then `:138` re-syncs.
+
+    This asserts only that the dispatch stopped raising -- the values are gated against
+    MATLAB elsewhere. It exists so the guard above cannot quietly go on "covering" a flag
+    that in fact works.
+    """
+    mc, _cell = _annotate(flag)
+    assert mc.shape[1] == 13
+    assert np.count_nonzero(mc[:, 9:12]) > 0, "the T columns are empty -- T_Detection did not run"
 
 
 def test_the_default_flag_is_all_and_therefore_also_unported() -> None:

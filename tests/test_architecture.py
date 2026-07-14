@@ -31,6 +31,12 @@ BANNED_ATTRS: dict[str, dict[str, str]] = {
         "std": "ddof=0; MATLAB std is ddof=1 -> compat.mstd",
         "var": "ddof=0; MATLAB var is ddof=1 -> compat.mvar",
         "argsort": "not stable by default; MATLAB sort is stable -> compat.argsort_stable",
+        # Added in Stage 7. `np.median` AGREES with MATLAB on the value and disagrees on the
+        # noise: it warns on an empty slice where MATLAB silently returns NaN. That NaN is
+        # not an edge case -- it is B23, live on 178 of the 1849 corpus lead-records, and
+        # under `-W error` a bare `np.median` turns a replicated bug into a crash.
+        "median": "warns on an empty slice; MATLAB returns NaN silently -> compat.mmedian",
+        "nanmean": "warns on an all-NaN slice; MATLAB is silent -> compat.mnanmean",
     },
     "scipy.signal": {
         "decimate": "filters at r=1; MATLAB passes through -> compat.mdecimate",

@@ -26,7 +26,7 @@ from numpy.typing import ArrayLike
 from ecgdeli._fidelity import strict_matlab
 from ecgdeli._matlab.processing.check_position_ecg_waves import Check_Position_ECG_Waves
 from ecgdeli._matlab.processing.check_small_rr import Check_Small_RR
-from ecgdeli.compat import F64, argsort_stable, mround
+from ecgdeli.compat import F64, argsort_stable, mmedian, mround
 
 #: `Sync_Beats.m:65`. Two R peaks from different channels are the same beat if they are
 #: within this many milliseconds of each other. The test at `:107` is `<=`, inclusive.
@@ -137,7 +137,7 @@ def Sync_Beats(FPT_Cell: Sequence[ArrayLike], samplerate: float) -> tuple[F64, l
                 # position *should* be when half the leads found no P is a clinical
                 # judgement the source never makes.
                 row: F64 = np.zeros(_N_COLUMNS, dtype=np.float64)
-                row[:_WAVE_COLUMNS] = mround(np.median(samp[i, voted, :], axis=0))
+                row[:_WAVE_COLUMNS] = mround(mmedian(samp[i, voted, :], axis=0))
                 # `:142`. Column 13 is hard-coded 0. Sync_Beats never assigns a class.
                 M.append(row)
 

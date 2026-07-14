@@ -1,6 +1,6 @@
 # ECGdeli → Python: Staged Porting Plan
 
-**Status:** in progress — Stages 0–6 complete (see §0 Progress log). The Tier-2 deep golden sweep is **banked** (219 records, 58k checkpoints), and Stage 6 added the sweep the deep run could *not* provide (**E28** — the claim that it covered Stages 6–8 was two-thirds true; see below). `Annotate_ECG_Multi` runs end-to-end for `process_flag='QRS'`, and the blanking layer that T and P detection both sit on is done.
+**Status:** in progress — Stages 0–7 complete (see §0 Progress log). The Tier-2 deep golden sweep is **banked** (219 records, 58k checkpoints), and Stage 6 added the sweep the deep run could *not* provide (**E28** — the claim that it covered Stages 6–8 was two-thirds true; see below). `Annotate_ECG_Multi` runs end-to-end for `process_flag='QRS'`, and the blanking layer that T and P detection both sit on is done.
 
 > ⚠️ **Stages 7 and 8 must re-check this for themselves.** "The deep sweep covers it" was false for Stage 6 in two of three functions, and it was only discoverable by reading which variable each checkpoint actually holds. `T_Detection` and `P_Detection` have their own checkpoints — but a checkpoint that fires *after* an in-place overwrite banks the overwrite, not the value.
 **Target:** `ecgdeli-py` — a faithful, numerically validated Python port of [ECGdeli](https://github.com/KIT-IBT/ECGdeli) (KIT-IBT), MATLAB ECG delineation toolbox.
@@ -26,7 +26,7 @@ Also update, in the same pass:
 | **4** — `QRS_Detection` + `Check_R_Peaks_Multi` ★ | ✅ **DONE** | 2026-07-14 | `957f0ba` | Gate green: R peaks (and all of cols 4–8) **exactly** equal MATLAB's on **all 218 corpus records × 12 leads** at fs ∈ {250, 257, 360, 500, 1000}, plus 5 committed Tier-1 records. `make ci` (ruff, `mypy --strict`, **377** tests) and **453** Tier-2 tests. The port was exact on the first run; the whole stage went into proving the goldens could *see* the bugs — and three could not. **Fixed the two deadline-bound golden runs, which had never executed (E20), and ran the full deep sweep: 58k checkpoints, 10 GB.** `Check_R_Peaks_Multi` had **zero** ground truth before this stage. Found **B32**, **B33**, errata **E19–E21**, and — the headline — that **the FPT gate is structurally blind to `mdecimate` and `mstd`**; only the checkpoints pin them. |
 | **5** — `Sync_Beats` + `Sync_Channels` + QRS end-to-end | ✅ **DONE** | 2026-07-14 | `74b9c5e` | Gate green: `Sync_Beats` **exactly** reproduces MATLAB on **all 218 corpus records** (fed MATLAB's own per-lead FPTs), and `Annotate_ECG_Multi(…,'QRS')` reproduces **both** outputs on 5 Tier-1 records × 2/12 leads × all five rates. `make ci` (ruff, `mypy --strict`, **449** tests), **1147** with Tier 2. The port was exact first-run again; the stage went into the **Gate C sabotage matrix**, which found that the 218-record net is **blind to B35** and that `Check_Position_ECG_Waves`, `argsort_stable` and `unique` are invisible to *all* real data. **Headline: E23 — Stage 3 shipped a real bug (`pos_mat` stored 0-based under MATLAB's `>0` test) that Stage 4's 525-test suite could not see, because `unique` launders it.** Found **B34–B37**, errata **E23–E26**; **B2 downgraded `open` → `dead`** (it sits below the throw). |
 | **6** — `Remove_PQRS` / `Remove_QRST` / `Remove_QRS_single` | ✅ **DONE** | 2026-07-14 | `c49cdbd` | Gate green: `Remove_QRST` reproduces MATLAB on **all 1849 corpus lead-records** (`sig_killed` 2.2e-16, **`perc` bit-exact**); `Remove_PQRS`'s `intervalSigmoid` **exact** on 1849 and `replaced_signal` on 1837; `Remove_QRS_single` — which had **zero** ground truth of any kind — all three outputs on 1837. `make ci` (ruff, `mypy --strict`, **481** tests), **930** with Tier 2. Exact first-run for the third stage running, so the time went into the **Gate C sabotage matrix**. **Headline: E27 — `*1/sqrt(2)*` is a *division*, and the obvious multiply-by-the-reciprocal spelling silently breaks 19 of 1849 records.** Also **E28** (the "Stages 6–8 have their ground truth" claim was false here: `Remove_PQRS`'s output 1 is clobbered by its caller, `Remove_QRS_single` had nothing at all — both bought from MATLAB before the deadline), **E29** (`intervalSigmoid`, the *only* `Remove_PQRS` output ever banked, is **blind** to the sigmoid span *and* the entire baseline block), **E30** (**the first gate in the project that can see `mstd`** — 137/1849; and `mmin2`, added to fix a hazard, is **inert**), **E31**. Found **B38–B41** (incl. **B41**, a live crash: `Remove_QRST` throws on any FPT with <3 beats, and `P_Detection` calls it unguarded); **B7b** `open` → `fixed`, with a **second door** E4 missed. |
-| **7** — `T_Detection` ★ | ⬜ not started | — | — | — |
+| **7** — `T_Detection` ★ | ✅ **DONE** | 2026-07-14 | `TBD` | Gate green: **all 8 checkpoints exact on all 1849 corpus lead-records** (integers bit-exact; `signal`/`Dx` at a documented `atol=1e-10`, see below), and `Annotate_ECG_Multi(…,'QRST')` reproduces **both** outputs on 4 records × 250/257/360/500 Hz. `make ci` (ruff, `mypy --strict`, **539** tests), **1849** Tier-2. Exact first-run for the fourth stage running — so the stage went into **Gate C**, which found **five blind rows**. **Headline: E32 — the obvious fix for B23 is a no-op** (`Check_T_Wave`'s guard is a *fourth* unreachable block), and the real door is `:217`'s own pre-trim length test. Also **E33** (`mfindpeaks`/`argsort_stable`/`poincare_score` are **all invisible** to this stage's 1849-lead gate), **E34** (Gate C caught a bug in the *fix*: B23's arm moved 180 leads where the bug is on 178). Found **B42–B44** (three live crash paths); corrected the register on **B11** (30 wrong sites, not ~25; exactly 2 right) and **B15** (**not** an unconditional sub-224 Hz crash — 9 of 12 leads). **`make goldens-broad` is DONE**: the project's last deadline-bound item is retired. |
 | **8** — `P_Detection` ★ | ⬜ not started | — | — | — |
 | **9** — `Check_T_Wave` + `Create_Template` | ⬜ not started | — | — | — |
 | **10** — Features + full pipeline parity ★★ | ⬜ not started | — | — | The milestone that matters. |
@@ -40,10 +40,15 @@ Independent of stage order, and the only thing here that can **permanently** cos
 | Item | Deadline | Status |
 |---|---|---|
 | `make goldens-deep` — full checkpoint dumps (§5) | **2026-08-03** (MATLAB trial expiry) | ✅ **DONE** (2026-07-14, Stage 4) — 219 records × 12 leads, **57,923 files / 10 GB**, zero errors. Covers the `QRS_Detection`, `Check_R_Peaks_Multi`, `T_Detection` and `P_Detection` checkpoints. ~~so Stages 6–8 already have their ground truth on disk.~~ **That inference was wrong — see E28.** A checkpoint banks whatever the variable held *when it fired*; `Remove_PQRS`'s output had already been overwritten by then, and `Remove_QRS_single` has no caller and therefore no checkpoint at all. **Stages 7 and 8 must verify the same thing for themselves, per output, not per function.** |
+| `gen_stage7_goldens` — T_Detection's unreachable branches (Stage 7) | **2026-08-03** | ✅ **DONE** (2026-07-14) — the branches the 10 GB sweep is **blind** to: **B13** and **B19** (both fire on **0 of 1849** leads), three unregistered crash paths (**B42/B43/B44**), the degenerate-FPT doors, B15's crash **and its negative control**, the end-to-end `'QRST'` gate, and the 17 MATLAB scalar semantics that decide every one of them. Every fixture runs on the *instrumented* tree and banks the checkpoint that **proves** it reached its branch. Also **re-banked B15's Stage-0 crash golden, which shipped no input** and was therefore unreproducible by the port — a live E11 violation since Stage 0. |
 | `gen_stage6_goldens` — the blanking layer (Stage 6) | **2026-08-03** | ✅ **DONE** (2026-07-14, Stage 6) — the sweep the deep run could not provide: `Remove_PQRS`'s `replaced_signal` and **all three** `Remove_QRS_single` outputs across 218 records × 12 leads (278 MB, Tier 2), plus the synthetic fixtures for the **four branches no corpus record reaches**, both B7b crash doors, and the six MATLAB scalar semantics (`min(NaN,5)`, `std(7)`, `linspace(·,·,-25)`, …) that decide every degenerate-FPT branch. |
-| `make goldens-broad` — Tier-3 sweep across all eight databases (§6.1) | **2026-08-03** | ⬜ **outstanding** — but *runnable*; the manifest bug that made it throw is fixed (E20). **The only deadline-bound item left.** |
+| `make goldens-broad` — Tier-3 sweep across all eight databases (§6.1) | **2026-08-03** | ✅ **DONE** (2026-07-14, Stage 7) — 218/218 records, zero errors. **The project no longer has a deadline-bound item outstanding.** Note it runs `Annotate_ECG_Multi` with the **default** flag (`'all'`), so it includes `P_Detection` and cannot gate `'QRST'` until Stage 8 — Stage 7 bought that gate separately (`stage7/qrst__*`, 4 records × 4 rates). |
 
 After 2026-08-03 nothing in `tools/matlab/` can be re-run. Any stage still lacking its golden on that date loses it for good.
+
+> **As of 2026-07-14 the list is empty.** Stage 7 ran the broad sweep and bought T_Detection's
+> unreachable branches. Stages 8–12 should still ask, per output and per *branch*, what they
+> need from MATLAB — but nothing is now scheduled to be lost.
 
 > **Both of these had never run.** They passed `tools/corpus.toml` where `gen_goldens.m`
 > `jsondecode`s `data/manifest.json`, and threw on contact — see **E20**. The table above
@@ -614,22 +619,77 @@ compose the one that can.
 
 ---
 
-### Stage 7 — `T_Detection` ★
-The largest single function (534 lines). Full algorithm in §8. `rbio3.3` SWT (bidirectional, negated sum, all levels retained).
+### Stage 7 — `T_Detection` ✅ DONE (2026-07-14)
 
-This stage carries the **densest concentration of replicated bugs** — budget accordingly:
-- **B11:** a *systematic but inconsistent* off-by-one converting window-relative peak indices to absolute samples (`+offset` where `+offset-1` is meant). ~25 sites are wrong; ~4 are right. **Port index-for-index; do not "tidy" it.**
-- **B9:** the MP/SP loop indexes `TPOS_vector(i)` / `FPT(i,·)` with the *loop counter* instead of `Ind_QRS_normal(i)` — so the carefully-computed "rhythmically normal beats" selection is silently discarded. (`QRS_Detection` does the same thing correctly, proving intent.)
-- **B1:** `T_Detection.m:478` hardcodes `Dx(..., 5)` — a literal column 5 where every neighbouring line uses `lvl`. **Crashes for fs < 224 Hz**, and silently means a different wavelet level at every sample rate.
-- **B3:** the NaN-repair loop *deletes* `isoPosition(1)` instead of repairing it, shifting the array → out-of-bounds later.
-- The running means at `:322`/`:361`/`:508` are computed over **partially-filled, zero-initialised** vectors → **order-dependent. Do not vectorise these loops.**
-- `:508` is a `&&`/`||` precedence trap on a 200-char line — parenthesize explicitly.
+**Delivered:** `t_detection.py` (the port, split into eight private stages that mirror the nine
+MATLAB checkpoints 1:1), `compat.mmedian`, `tools/matlab/gen_stage7_goldens.m`,
+`sabotage_stage7.py`, `tally_stage7.py`, six named `fixed`-mode toggles, and the `'QRST'`/`'T'`
+wiring in `Annotate_ECG_Multi`. **`make goldens-broad` also ran — the project's last
+deadline-bound item is retired.**
 
-**Gate:** `TPOS_vector`, `T_type`, `TPEAK/TON/TOFF` exactly match, all 12 leads, fs ∈ {250, 500, 1000}. Assert the fs<224 Hz crash is reproduced.
+**Gate — green, and much wider than the one written here.** The gate as originally written
+(*"`TPOS_vector`, `T_type`, `TPEAK/TON/TOFF` exactly match, all 12 leads, fs ∈ {250, 500,
+1000}. Assert the fs<224 Hz crash is reproduced"*) was **insufficient on both clauses** — see
+E33 and the B15 correction below. What actually carries the stage:
+
+- **Tier 2, all 1849 corpus lead-records × 8 checkpoints**, fed MATLAB's own
+  `signal_prefiltered` and the input FPT reconstructed from `@exit` by zeroing cols 9–12.
+  Every integer bit-exact; `signal`/`Dx` at a documented `atol=1e-10` (the five-filter
+  composition; PARITY).
+- **End-to-end** `Annotate_ECG_Multi(…,'QRST')`, **both** outputs, 4 records × 250/257/360/500 Hz.
+- **Group C** — the branches no corpus record reaches, every fixture run on the *instrumented*
+  tree so it **proves** it took its branch.
+- **Gate C, the sabotage matrix** (PARITY), which is where the stage's time went.
+
+**What the stage found:**
+
+- **E32 ★★ — the obvious fix for B23 is a no-op.** Borrowing `Check_T_Wave.m:143`'s
+  `isempty(MP_plus)` guard — the plan of record — rescues **0 of the 178** leads it targets:
+  `MP` is `0×2` there, so the guard's own fallback `median(MP(:,1))` is NaN again. A *fourth*
+  unreachable block. The real door is `:217`, in this file, which tests the length **before**
+  the trim that empties it.
+- **E33 ★★ — three compat primitives are invisible to this stage's 1849-lead gate.** Sabotage
+  `mfindpeaks`, `argsort_stable` or `poincare_score` and **not one record moves** — `Dx` is a
+  continuous float, so exact plateaus and sort ties never occur. They are still essential
+  (`poincare_score` is load-bearing in `Remove_QRST`; `mfindpeaks`' plateau rule is what keeps
+  `:326` dead), which is the point: *a primitive can be essential to the project and invisible
+  to the stage you are standing in.*
+- **E34 ★ — Gate C caught a bug in the *fix*.** B23's `fixed` arm moved **180** leads where the
+  bug is on **178**: it was also rewriting two leads B23 never touches. A `moved > 0` assertion
+  passes; only the exact count exposes it.
+- **B42/B43/B44** — three live crash paths nobody had recorded (`:151`'s half-second window,
+  `:212`'s <3-beat shape rule, `:178`'s undefined `zerocrossings`).
+- **The register was wrong about B11 and B15.** B11 is **30** wrong sites and exactly **2**
+  right, not "~25 and ~4". And **B15 is not an unconditional sub-224 Hz crash** — the column-5
+  read is short-circuited, so at fs=200 it throws on **9 of 12 leads and not on aVL/V2/V3**. A
+  port raising unconditionally below 224 Hz would have passed the gate as written; the negative
+  control is now banked beside the crash.
+- **B13 and B19 fire on 0 of 1849 leads** and are Group-C-only. B13 *hides* B19 (a stale tail
+  refills the vector that B19 needs empty), so the B19 fixture had to be **searched for**.
+- **`:508`'s clause D was silently dead** in the first run — the filters return an `(N,1)`
+  column and `np.diff` defaults to `axis=-1`, so `sum(diff(...))` was `0` and `D` was `0 < 0`
+  on every beat. It cost one beat in ten on the first lead tried.
+- **§7's own text was wrong about the running means:** `:508` reads a **NaN**-initialised
+  `TOFF_vector` (hence a *prefix* mean via `nanmean`), not a zero-initialised one. Sabotaging
+  that moves **1793 of 1849** leads.
+
+**The lesson worth carrying into Stage 8+:** *a guard that exists is not a guard that fires, and
+a fix that compiles is not a fix that fixes.* Both of this stage's headline findings are the
+same shape — a plausible, reviewable, **borrowed** repair that changes nothing (E32) or changes
+too much (E34). Run the fix against the state it is supposed to repair, and **pin the count**.
 
 ---
 
 ### Stage 8 — `P_Detection` ★
+
+> ⚠️ **Three things Stage 7 learned that Stage 8 inherits.** (1) The deep sweep banks
+> `P_Detection`'s checkpoints — **audit them per *variable*, not per function** (E28/E29): a
+> checkpoint that fires after an in-place overwrite banks the overwrite. (2) `P_Detection`
+> calls `Remove_QRST` **unguarded**, which throws on any FPT with fewer than 3 beats (**B41**).
+> (3) Its `fixed`-mode fixes must be **run against the state they claim to repair, with the
+> count pinned** — Stage 7 shipped one fix that rescued 0 leads (E32) and another that moved
+> 2 leads too many (E34), and both read perfectly in review.
+
 477 lines. Gaussian band-pass (`fspecial`), custom quadratic-spline SWT (`h = [1/8,3/8,3/8,1/8]`, `g = [0,-2,2,0]`, unnormalized), PCA+Mahalanobis outlier rejection, rolling 50-beat template delineation.
 
 - `pca(...,'NumComponents',1)` + `mahal(score,score)` → closed form `(s-mean(s))²/var(s,ddof=1)`; the PCA sign convention is irrelevant because the score is only used squared. **No sklearn needed.**
@@ -789,6 +849,10 @@ Found while building the Stage-0 harness; each verified against MATLAB R2026a on
 | **E29** ★ | **The cheap gate and the gate that works are rarely the same gate.** `intervalSigmoid` was the only `Remove_PQRS` output the 9.4 GB deep sweep banked: free, integer-exact, available on all 1849 leads. It is also **blind to the sigmoid span and to the entire baseline block** — sabotage either and it does not move on a single lead, while the composition gate goes red on 60 of 60. A Stage-6 gate built on "the deep sweep already covers it" would have passed a port that got **both** wrong. This is E17/E21/E24 again, but sharper: the failure is not that the goldens miss a *branch*, it is that an exact gate on a *real output* constrains almost none of the function that produced it. **Ask what a checkpoint cannot move, before trusting what it can.** |
 | **E30** | **Stage 6 is the first gate in the project that can see `mstd` — and `mmin2`, added to fix a hazard, turned out inert.** Stage 4 (E21) measured `mstd → ddof=0` as *structurally* invisible: `Dx` is normalised by `std(Dx)` and every threshold after it is a quantile **of `Dx`**, so the sweep is scale-invariant. `Remove_QRST` breaks the symmetry — `Thl1 = 2.5*std(D1)` and `Thl2 = 0.7*std(D2)` are **absolute** thresholds on the Poincaré mask — so `ddof` reaches `perc` on **137 of 1849** leads. The mirror finding is the cautionary one: `compat.mmin2` was added because `Remove_QRST.m:49,50,81,82` wrap `min(...)` around a `median(...)` that *looks* NaN-able. Both NaN sources are closed (**B41** throws before a one-beat `median(diff(...))` can escape; the fallback mask is never empty), and sabotaging `mmin2` into `np.minimum` leaves **all 1849 leads green**. It is kept and banked — the golden is irreplaceable after 2026-08-03 — but recorded as **inert**. *A compat primitive added on a hypothesis the code then refutes is still worth banking; it is not worth believing in.* |
 | **E31** | **`replaced_signal` is not bit-exact, and chasing it is a trap.** The floor is **2.2e-16**, from MATLAB's `exp` — *not* its `linspace`. NumPy's `linspace` does disagree with MATLAB's `d1 + (0:n-1).*(d2-d1)/(n-1)` in the last bit, but implementing that spelling **does not recover exactness**, so it was rejected. 2.2e-16 is four orders inside the project's `atol=1e-12`; signals are asserted with `assert_close` and `perc`/`intervalSigmoid` **exactly**. (`compat.mlinspace` does exist — but for a *correctness* reason, not a precision one: `linspace(-6,6,-25)` is an empty vector in MATLAB and a `ValueError` in NumPy, and `Remove_QRST`'s count goes negative on a backwards R column.) The one real precision deviation is **B40**: MATLAB's `single op double` → **single** is the *opposite* of NumPy's promotion, and no operand ordering reproduces it exactly — ~8% of blanked samples land one float32 ULP out. That path is unreachable from ECGdeli itself, is covered by one synthetic fixture, and is logged in PARITY rather than hidden. |
+| **E32** ★★ | **The obvious fix for B23 is a no-op, and only measuring it said so.** §7 and the register both note that *"`Check_T_Wave` guards this; `T_Detection` doesn't"* — so borrowing `Check_T_Wave.m:143`'s `isempty(MP_plus) || isempty(MP_minus)` guard reads as the model in-repo borrow. It rescues **nothing**. Measured on all 1849 banked leads: `T_type` is NaN on **178**, and on **178/178** of them `Ind_QRS_normal` is empty and `MP` is `0×2` — so the guard's own fallback, `median(MP(:,1))` on a `0×1`, is **NaN again**. `Check_T_Wave`'s guard is a *fourth* unreachable block (cf. B14, B24, B2). **The real door is `:217`, inside `T_Detection`:** `if length(Ind_QRS_normal)<2` tests the length *before* the `:220` trim `(2:end-1)` that empties it. **178/178** of the NaN leads arrive through the trim; **0/178** through the guard — which is not dead (it fires on 39 other leads), it simply *cannot reach a B23 lead*. Moving the test after the trim makes the author's already-written `:218` fallback fire on exactly those 178. **Generalises: a guard that exists is not a guard that fires.** Before borrowing one, run it against the state it is supposed to catch — three lines of MATLAB, and it would have saved the design. |
+| **E33** ★★ | **Three compat primitives are structurally invisible to Stage 7's 1849-lead gate — and are not therefore optional.** Sabotage **`mfindpeaks`** (SciPy's plateau midpoint), **`argsort_stable`** (unstable sort) or **`poincare_score`** (multiply by the reciprocal instead of dividing) and **not one of the 1849 corpus lead-records moves, on any of the nine gates.** None of it is luck: `Dx` is a continuous float wavelet coefficient, so exact plateaus and exact sort ties do not occur in real data, and `:215`'s inclusive `>=` never lands on the one ULP that separates `x/sqrt(2)` from `x*(1/sqrt(2))`. **But all three are load-bearing elsewhere**: `poincare_score`'s division breaks **19 of 1849** records inside `Remove_QRST` (E27), and `mfindpeaks`' plateau rule is what keeps `T_Detection.m:326`'s unguarded `pos_neg(end)` **dead** — a naive peak-finder that skips flat peaks can produce two maxima with no minimum between them, turning dead code into a live `IndexError`. **Generalises, and it is E21 with new names: a primitive can be simultaneously essential to the project and invisible to the stage you are standing in.** The stage's own gate is the wrong instrument for deciding whether a primitive earns its keep — and "we sabotaged it and nothing moved" is an argument for a *tripwire*, never for deletion. |
+| **E34** ★ | **Gate C caught a bug in the *fix*, and no `> 0` assertion would have.** B23's `fixed` arm moved **180** corpus leads against a measured NaN count of **178**. The two extra were leads whose pre-trim selection had exactly *one* element: the first spelling of the fix kept that element alive where MATLAB's `:217` guard would have replaced it with the fallback — so the "fix" was also rewriting two leads **on which B23 never fires**. The obvious test shape (`assert moved > 0`) passes happily; only pinning the **exact** count exposes it. Every `fixed` arm in Stage 7 now has its count pinned (B23 → 178, B15 → 103, B11 → 1849, B9 → 122, B13 → 0). **A fix that changes behaviour outside the bug it repairs is not a fix; it is a second bug wearing the first one's name.** |
+| **E35** | **§7's Stage-7 text was wrong about the running means, and the error is load-bearing.** It says the means at `:322`/`:361`/`:508` are computed over "**partially-filled, zero-initialised** vectors". True for `:322`/`:361` (`TPEAK_vector` is `zeros(...)`, and every branch assigns before moving on, so the prefix is fully filled). **False for `:508`**, which reads `nanmean(TOFF_vector - TPEAK_vector)` where `TOFF_vector` is **`nan(...)`**-initialised (`:394`) — so `nanmean` silently drops the un-delineated tail and it is a *prefix* mean *de facto*, and at beat 1 the whole vector is NaN, both `||` clauses go false, and the test collapses to its `&&` chain. A port that zero-initialises `TOFF_vector`, as §7 invites, computes the mean over the **whole array**: measured, that moves **1793 of 1849** leads. (§7 also says to "parenthesize `:508` explicitly". Parentheses that *match* MATLAB's parse — `(A && B && C && D) || E || F` — are fine and are what the port ships; the hazard is a *different* grouping, e.g. `(A && B) && (C && D || E || F)`, which would make the bounds guards protect `E` and `F` as well. They do not, and that asymmetry is the bug.) |
 
 ## 11. Sequencing summary
 
