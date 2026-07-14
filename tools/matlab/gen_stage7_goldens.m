@@ -477,12 +477,26 @@ end
 function L = to_pristine_line(L, fname)
 %TO_PRISTINE_LINE  Undo the instrumenter's line shift.
 %   instrument.py only ever INSERTS whole lines (gate G-instr-1 proves it: stripping
-%   them reproduces the pristine tree byte-for-byte). So a pristine line P maps to
-%   instrumented P + (number of sites declared above it), and the inverse is a
-%   subtraction. The site lines below are T_Detection's, from checkpoints.toml.
+%   them reproduces the pristine tree byte-for-byte), so the FORWARD map is exact:
+%       instr(p) = p + #{sites s : s < p}
+%   and this is its inverse. The site lines below are T_Detection's, from checkpoints.toml.
+%
+%   FIXED IN STAGE 8. This used to compute `L - sum(sites < L)`, which compares a
+%   PRISTINE site number against an INSTRUMENTED line number -- two different coordinate
+%   systems -- and silently miscounts by one whenever the throw lands in the window just
+%   below a site. None of Stage 7's four crash lines happened to fall in such a window, so
+%   it shipped correct answers for the wrong reason. Stage 8's flat-lead crash does fall
+%   in one, and the old formula reported :328 for a throw that is really at :329 -- a
+%   different line, with a different meaning. Solve the inverse properly.
 if ~strcmp(fname, 'T_Detection'); return; end
 sites = [107 141 193 204 242 264 390 515 534];
-L = L - sum(sites < L);
+p = L;
+for it = 1:6
+    pnew = L - sum(sites < p);
+    if pnew == p; break; end
+    p = pnew;
+end
+L = p;
 end
 
 function S = harvest(S, name, ckptdir)

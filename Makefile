@@ -15,7 +15,15 @@ MATDIR     := build/mat
 # relaxed by decision -- the tier split, not the byte count, is what keeps the
 # repo sane. This remains as a backstop against a full-record 12-lead golden
 # landing in git by accident, which is the failure that actually hurts.
-SIZE_LIMIT_BYTES := 10485760
+#
+# Raised 10 -> 16 MiB in Stage 8. Not because Stage 8 is fat: the tree was at 9.8 MiB
+# BEFORE it, i.e. 94% of the old cap, so any new stage would have blown it. Stage 8
+# routes its two real-signal sweeps (the take_wt_max=0 corpus run and the end-to-end
+# 'all' gate, 2.8 MB) to Tier 2 alongside the deep sweep, dedupes its shared base
+# signal to one copy, and still needs 1.5 MB for 53 fixtures -- the crash identifiers,
+# the clip branches, and the scalar semantics that no future MATLAB can re-bank. The
+# backstop's job is to catch a 12-lead full-record golden (tens of MB); it still does.
+SIZE_LIMIT_BYTES := 16777216
 
 .PHONY: help
 help:
@@ -83,6 +91,7 @@ goldens: instrument-verify ## Tier-1 + compat + FIR taps + crash paths + filteri
 	$(MATLAB) -batch "addpath('tools/matlab'); gen_stage5_goldens"
 	$(MATLAB) -batch "addpath('tools/matlab'); gen_stage6_goldens"
 	$(MATLAB) -batch "addpath('tools/matlab'); gen_stage7_goldens"
+	$(MATLAB) -batch "addpath('tools/matlab'); gen_stage8_goldens"
 	$(MAKE) mat2npz
 
 .PHONY: goldens-deep
@@ -124,11 +133,11 @@ snippets: ## Cut the Tier-1 snippets and regenerate tests/ATTRIBUTION.md
 	$(MAKE) mat2npz
 
 .PHONY: check-size
-check-size: ## Fail if the committed Tier-1 footprint exceeds 1 MiB
+check-size: ## Fail if the committed Tier-1 footprint exceeds SIZE_LIMIT_BYTES (16 MiB)
 	@bytes=$$(find $(GOLDENS) -type f -not -path '$(GOLDENS_FULL)/*' -printf '%s\n' 2>/dev/null | paste -sd+ | bc); \
 	bytes=$${bytes:-0}; \
 	if [ "$$bytes" -gt $(SIZE_LIMIT_BYTES) ]; then \
-	  echo "FAIL: committed goldens are $$bytes B > $(SIZE_LIMIT_BYTES) B (1 MiB)"; exit 1; \
+	  echo "FAIL: committed goldens are $$bytes B > $(SIZE_LIMIT_BYTES) B"; exit 1; \
 	fi; \
 	echo "check-size OK: $$bytes B / $(SIZE_LIMIT_BYTES) B"
 

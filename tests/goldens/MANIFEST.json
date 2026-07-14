@@ -810,11 +810,341 @@
       "bytes": 16547,
       "committed": true,
       "sha256": "f7c7419538f1455d14cd34c0cf35e45c370f2566f4913152deebcb1aad4c8787"
+    },
+    "stage8/base_signal.npz": {
+      "arrays": 3,
+      "bytes": 153711,
+      "committed": true,
+      "sha256": "c71295f68e3e0deb65a9f3e6f1f54f3c70d2c66f1a2d1475e752dbc9ad993bd7"
+    },
+    "stage8/clip__boundary.npz": {
+      "arrays": 46,
+      "bytes": 16702,
+      "committed": true,
+      "sha256": "7f3bb5f10cf66b81dc32dfb1f163fe08d036d6a3a0e997fd5cee31958aef0c9b"
+    },
+    "stage8/clip__left_crash_max.npz": {
+      "arrays": 46,
+      "bytes": 13621,
+      "committed": true,
+      "sha256": "96d2739915c798aba0225318593ea3a56c171c20f86db0b6f4f34af648f09f27"
+    },
+    "stage8/clip__left_max.npz": {
+      "arrays": 128,
+      "bytes": 49644,
+      "committed": true,
+      "sha256": "54d78ebbc03cca4c80b78914adc4142963fa768b4096fa8498df8e62fcf951a8"
+    },
+    "stage8/clip__left_min.npz": {
+      "arrays": 128,
+      "bytes": 49516,
+      "committed": true,
+      "sha256": "c30ca93efa57f1b80794036a7e14c6bd299bb8f8a16bdd48914ff67b3d346763"
+    },
+    "stage8/clip__right_max.npz": {
+      "arrays": 76,
+      "bytes": 24332,
+      "committed": true,
+      "sha256": "aa31babc3c96649d26e374e1a46b3f33faed23ca9169151e43bf0960ec931ecd"
+    },
+    "stage8/crash__b41_nbeats1.npz": {
+      "arrays": 19,
+      "bytes": 4386,
+      "committed": true,
+      "sha256": "c608ae2b819fdee7bdb22abeadaea4be7db004cdafb3e9e10fcf69ca644914aa"
+    },
+    "stage8/crash__b41_nbeats2.npz": {
+      "arrays": 19,
+      "bytes": 4396,
+      "committed": true,
+      "sha256": "fdeb1b06d18b5f88df8e8dbe23d8cb08059219a075bfb2cf865b65906c56c4ed"
+    },
+    "stage8/e2e__incartdb__I01.npz": {
+      "arrays": 83,
+      "bytes": 146479,
+      "committed": true,
+      "sha256": "89d840536a9036a603836848f2eb160eaaf0e7d5c988361b35fed13f8f4cce1b"
+    },
+    "stage8/e2e__mitdb__106.npz": {
+      "arrays": 33,
+      "bytes": 35949,
+      "committed": true,
+      "sha256": "a97bcf46e84d952bff4f077a246bdb556695ccdb19024d246efd6d4d9df1bacb"
+    },
+    "stage8/e2e__ptbxl__records500_00000_00001_hr.npz": {
+      "arrays": 83,
+      "bytes": 255509,
+      "committed": true,
+      "sha256": "dd6b1241f1d9e643d2649d1fad3f9a89a0b88e230ccbfece832582b61f8a1aec"
+    },
+    "stage8/e2e__qtdb__sel104.npz": {
+      "arrays": 33,
+      "bytes": 27644,
+      "committed": true,
+      "sha256": "f0a2a661a0c190e0705fd38e75a2db131a459c0bf7fbf5227c3fa2619a38d8c5"
+    },
+    "stage8/gauss_kernels.npz": {
+      "arrays": 65,
+      "bytes": 39485,
+      "committed": true,
+      "sha256": "90a024af78c9d4ed9506d64cf9ece9f29ca165731e90a9ff650a0658af032b55"
+    },
+    "stage8/matlab_semantics.npz": {
+      "arrays": 34,
+      "bytes": 7542,
+      "committed": true,
+      "sha256": "f17420eaf79a1ced8e6576cf829fc9c4862c6c2bd9937641098553dd8a1a8b5c"
+    },
+    "stage8/seg__b18_numberit2.npz": {
+      "arrays": 486,
+      "bytes": 135777,
+      "committed": true,
+      "sha256": "0e29b958bdd545dd71eadf37fb41c7a34806fffae505cddbb0a74af3ae7c1a04"
+    },
+    "stage8/seg__leftpad.npz": {
+      "arrays": 121,
+      "bytes": 42780,
+      "committed": true,
+      "sha256": "348645afe517ec0cc89f6bfbe959f01147ad62c529670ddbee5fc89d61842d3c"
+    },
+    "stage8/seg__rightpad_block1.npz": {
+      "arrays": 66,
+      "bytes": 16492,
+      "committed": true,
+      "sha256": "6c240f43b4d9d9c53291a47a465e364ec938b1321c96e9ce26f3ba4124cd988c"
+    },
+    "stage8/semantics__empty_shapes.npz": {
+      "arrays": 19,
+      "bytes": 3913,
+      "committed": true,
+      "sha256": "f39a273e92bd906a42ccc336217e5d034187a4823bde29af296046bbc527e324"
+    },
+    "stage8/synth__equal_rpeaks.npz": {
+      "arrays": 123,
+      "bytes": 44158,
+      "committed": true,
+      "sha256": "2b3d13cf5d0e90bde108f8f432d257a01ac175c95505c45a042ec30778e5c3ee"
+    },
+    "stage8/synth__flat_lead.npz": {
+      "arrays": 40,
+      "bytes": 9320,
+      "committed": true,
+      "sha256": "8a9bbc7c856548587207d77c0f8ad418b24f60dbcbf58f8520acc9d746c95298"
+    },
+    "stage8/synth__lowfs20.npz": {
+      "arrays": 125,
+      "bytes": 33725,
+      "committed": true,
+      "sha256": "a1c231e783f11ea2e5479f5281f107667e69b73c7789d95268a2157b5fa65496"
+    },
+    "stage8/synth__lowfs40.npz": {
+      "arrays": 125,
+      "bytes": 35280,
+      "committed": true,
+      "sha256": "a072957896bb9d9fef896e232e5cce1bef907e698ecd11ca2cfcfdf98b68cc1c"
+    },
+    "stage8/synth__nbeats3.npz": {
+      "arrays": 72,
+      "bytes": 18213,
+      "committed": true,
+      "sha256": "4a94ac079aa0a10b76be370163191e9c44abbd0b7c24fa8367dcd4f24f4db669"
+    },
+    "stage8/synth__nbeats4.npz": {
+      "arrays": 113,
+      "bytes": 41014,
+      "committed": true,
+      "sha256": "fcab25407a00798e367ca1ce2d4785a48e78d99ecfcec7ff6b664bf0e4fea7cf"
+    },
+    "stage8/synth__nbeats53.npz": {
+      "arrays": 505,
+      "bytes": 145725,
+      "committed": true,
+      "sha256": "587d37a16d12fbe3d69757ba449c41cf3f8b693528ea41013223eae5e811d41f"
+    },
+    "stage8/synth__nbeats6.npz": {
+      "arrays": 129,
+      "bytes": 45434,
+      "committed": true,
+      "sha256": "91fbd559c3bd6622c1512650e7d80eecdc76ba2a5b84ee7774d92f008b13d389"
+    },
+    "stage8/synth__off1_clamp.npz": {
+      "arrays": 120,
+      "bytes": 42173,
+      "committed": true,
+      "sha256": "557c3b8a277789fb0acf0f22da0d1e8a828a70d4458b9002a8ff2747b36fbcb2"
+    },
+    "stage8/synth__row_vector.npz": {
+      "arrays": 20,
+      "bytes": 4774,
+      "committed": true,
+      "sha256": "76691afe58a0fdcc591bf40c73a6bb4ac4373d930d29a76bac72d7f7d6051ac3"
+    },
+    "stage8/synth__single.npz": {
+      "arrays": 135,
+      "bytes": 46352,
+      "committed": true,
+      "sha256": "6ab62df928b527e8e664828c9e1a8117e857a5185bf4734d9855975d55e4019d"
+    },
+    "stage8/synth__too_many_args.npz": {
+      "arrays": 8,
+      "bytes": 1827,
+      "committed": true,
+      "sha256": "5b656f0e4baebc3417182d22b5e91719c40d8a36a0157ae56a282b2dc91148ce"
+    },
+    "stage8/synth__widening.npz": {
+      "arrays": 113,
+      "bytes": 40327,
+      "committed": true,
+      "sha256": "199af0a1b310383f6c1c0e0cf6294d3549358f7f65ce727463d09313c3d82bed"
+    },
+    "stage8/t1__example10s__lead01.npz": {
+      "arrays": 142,
+      "bytes": 86131,
+      "committed": true,
+      "sha256": "bcd6083ad858c3d1f0cbdee7fb79d5d846d62e66ffcbcd158526dce78e5eee2f"
+    },
+    "stage8/t1__example10s__lead04.npz": {
+      "arrays": 142,
+      "bytes": 86086,
+      "committed": true,
+      "sha256": "8dd0bfdfc9b1885de8a50149f36673cb50a27776393c05336cf3cf788a27cf6c"
+    },
+    "stage8/t1__incartdb__I01__lead01.npz": {
+      "arrays": 134,
+      "bytes": 45581,
+      "committed": true,
+      "sha256": "70f90122804e452e254d9307a8d0ee1ec7f802bec7e0d58472c39306bd31cf63"
+    },
+    "stage8/t1__incartdb__I01__lead04.npz": {
+      "arrays": 134,
+      "bytes": 45648,
+      "committed": true,
+      "sha256": "227a6f3f987595637ec32b1512e6ccf80526debe40326225ea17d433d5296394"
+    },
+    "stage8/t1__mitdb__106__lead01.npz": {
+      "arrays": 110,
+      "bytes": 44377,
+      "committed": true,
+      "sha256": "d6c2daf30ccc732301c452852235c56934fd9449424ff4a33508a13bad3c7cd3"
+    },
+    "stage8/t1__mitdb__106__lead02.npz": {
+      "arrays": 118,
+      "bytes": 46670,
+      "committed": true,
+      "sha256": "3229fb283be41ce495892a1db0eed8358977d91066096c65542ae02ba91fb0d6"
+    },
+    "stage8/t1__qtdb__sel104__lead01.npz": {
+      "arrays": 126,
+      "bytes": 42967,
+      "committed": true,
+      "sha256": "809b94c3fa5f5336622af527f9d5232c60f0c44ddad1d04d9d04be7c65828f75"
+    },
+    "stage8/t1__qtdb__sel104__lead02.npz": {
+      "arrays": 126,
+      "bytes": 43008,
+      "committed": true,
+      "sha256": "7e7b9d9a4eb02e7d319393aafc9696c5cc20de38b47538b11593b29a60b839f6"
+    },
+    "stage8/twm__edb__e0103__lead01.npz": {
+      "arrays": 345,
+      "bytes": 113497,
+      "committed": true,
+      "sha256": "a72f522e206de7e4efb6fdabf68198238442b9933a07ceba36c9c779ebcef9b5"
+    },
+    "stage8/twm__edb__e0103__lead02.npz": {
+      "arrays": 345,
+      "bytes": 113628,
+      "committed": true,
+      "sha256": "444c2b0cfeb66fbee1b51ad93cf799cfc8487adf2864aa0ad0b2dd2a3a0dc8d2"
+    },
+    "stage8/twm__example10s__lead01.npz": {
+      "arrays": 485,
+      "bytes": 229812,
+      "committed": true,
+      "sha256": "4c5322c18e183c95c433ba0e8ce9282d4f1c8ea1cb8d2e42cff98cd65cd761b9"
+    },
+    "stage8/twm__example10s__lead04.npz": {
+      "arrays": 485,
+      "bytes": 229694,
+      "committed": true,
+      "sha256": "a960384b32d91b66b3e11ae829fd948ddb82900c80fdb93de3ba3104a6d703d0"
+    },
+    "stage8/twm__incartdb__I01__lead01.npz": {
+      "arrays": 445,
+      "bytes": 142229,
+      "committed": true,
+      "sha256": "7a140ea9924a0e162a385e84afc2a8d2a0c7785f05c2d9bdd67b9fe86632aba4"
+    },
+    "stage8/twm__incartdb__I01__lead04.npz": {
+      "arrays": 445,
+      "bytes": 141881,
+      "committed": true,
+      "sha256": "af6eaf331b386cc97f8b63cd3aece381e3ca67363f4fb73322b41c2e8f80aef6"
+    },
+    "stage8/twm__ludb__data_18__lead01.npz": {
+      "arrays": 405,
+      "bytes": 156049,
+      "committed": true,
+      "sha256": "7df46ef0157c9058194a4eed6ffc9329417a815c295ed2a7988748eb7954c3d4"
+    },
+    "stage8/twm__ludb__data_18__lead04.npz": {
+      "arrays": 405,
+      "bytes": 155958,
+      "committed": true,
+      "sha256": "acb498a93b8f6f47adb30fea7d6f7f80e7a134c2872a976eb3695b4ee026e1fd"
+    },
+    "stage8/twm__mitdb__106__lead01.npz": {
+      "arrays": 345,
+      "bytes": 125588,
+      "committed": true,
+      "sha256": "bb3aa8bdc8b678d585c02714e6d542d70e5a57a722252f8adc5c7ef36c625262"
+    },
+    "stage8/twm__mitdb__106__lead02.npz": {
+      "arrays": 365,
+      "bytes": 131599,
+      "committed": true,
+      "sha256": "654fa41b80539a1b30f4a25d85d70301911d2e573e64ebe548533e0decbbb547"
+    },
+    "stage8/twm__nstdb__118e06__lead01.npz": {
+      "arrays": 385,
+      "bytes": 136703,
+      "committed": true,
+      "sha256": "205405ef39f08ded47c2e8f47ad9f6725b84e711b17130fa6ddf251c7f93e340"
+    },
+    "stage8/twm__nstdb__118e06__lead02.npz": {
+      "arrays": 385,
+      "bytes": 136846,
+      "committed": true,
+      "sha256": "a4f65cf36881ebd8c26dc7c2c0ac59d529ca754f8d0b43fcd9615782ee876963"
+    },
+    "stage8/twm__ptbxl__records500_00000_00001_hr__lead01.npz": {
+      "arrays": 365,
+      "bytes": 145428,
+      "committed": true,
+      "sha256": "dd8c708cafaffdb47ac7acc1244666f410429acc5f823f603b62f4bf4f9a4e57"
+    },
+    "stage8/twm__ptbxl__records500_00000_00001_hr__lead04.npz": {
+      "arrays": 365,
+      "bytes": 145499,
+      "committed": true,
+      "sha256": "79e70f16cf9a10809a91997b68bb4fc8e20a353b82530fa3724c169cfe70ea3e"
+    },
+    "stage8/twm__qtdb__sel104__lead01.npz": {
+      "arrays": 405,
+      "bytes": 130101,
+      "committed": true,
+      "sha256": "6e6f3b4da27fda9c3e41af424773d7f3b6bb306bf145abca2d204a986eda5a5d"
+    },
+    "stage8/twm__qtdb__sel104__lead02.npz": {
+      "arrays": 385,
+      "bytes": 124639,
+      "committed": true,
+      "sha256": "6e0045a8d0e797b50eb1c9188ddfbb12c5a1ef9f2263368140ec10e82276e11b"
     }
   },
   "local_goldens": {
-    "bytes": 10459933963,
-    "count": 58577,
+    "bytes": 10461910176,
+    "count": 58597,
     "note": "Tier 2/3: gitignored, regenerated by `make goldens-deep` / `-broad`."
   },
   "matlab_version": "26.1.0.3276743 (R2026a) Update 3",

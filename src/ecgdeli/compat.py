@@ -38,6 +38,7 @@ Every function below is pinned by a golden dumped from MATLAB R2026a; see
 
 from __future__ import annotations
 
+import warnings
 from typing import Any, Literal, TypeAlias, overload
 
 import numpy as np
@@ -60,6 +61,7 @@ __all__ = [
     "mink",
     "mlinspace",
     "mmax2",
+    "mmean_rows",
     "mmedian",
     "mmin2",
     "mnanmean",
@@ -330,6 +332,37 @@ def mnanmean(x: npt.ArrayLike) -> float:
     v = _vec(x)
     v = v[~np.isnan(v)]
     return float("nan") if v.size == 0 else float(v.mean())
+
+
+def mmean_rows(a: npt.ArrayLike) -> F64:
+    """MATLAB ``mean(M)`` on a 2-D matrix: reduce along the **first non-singleton** dimension.
+
+    NumPy's ``M.mean(axis=0)`` is right for a ``(k>1, n)`` matrix and **wrong for a ``(1, n)``
+    one** -- MATLAB collapses that to a *scalar*, because its first non-singleton dimension is
+    the second one. That is not a curiosity. ``P_Detection.m:308`` computes
+    ``meansegments_pos = mean(segments_fil)`` where ``segments_fil`` is
+    ``segments_pos(acc, :)`` and ``acc`` is the PCA/Mahalanobis outlier mask: when the mask
+    keeps exactly **one** segment, ``meansegments_pos`` becomes a scalar and `:328`'s
+    ``meansegments_pos(1, 1:segmint-1)`` throws ``MATLAB:badsubscript``. A port using
+    ``axis=0`` is *immune* to that crash and would silently return an FPT where MATLAB dies.
+
+    An empty ``(0, n)`` matrix gives a ``(1, n)`` row of NaN -- also measured, and it is the
+    first step of the dead-lead cascade that ends at `:329`.
+
+    Returns a ``(1, n)`` row, a ``(1, 1)`` scalar, or a ``(1, n)`` NaN row accordingly, so the
+    caller indexes it exactly as MATLAB does and trips exactly where MATLAB trips.
+    Golden: ``stage8/matlab_semantics.npz::mean_row_size`` / ``mean_matrix_size``.
+    """
+    matrix = np.asarray(a, dtype=np.float64)
+    if matrix.ndim != 2:
+        raise ValueError(f"mmean_rows expects a 2-D matrix, got {matrix.ndim}-D")
+    if matrix.shape[0] == 1:
+        out: F64 = np.array([[matrix.mean()]], dtype=np.float64)
+        return out
+    with warnings.catch_warnings():  # `mean of empty slice` -- MATLAB shrugs and returns NaN
+        warnings.simplefilter("ignore", RuntimeWarning)
+        row: F64 = matrix.mean(axis=0).reshape(1, -1)
+    return row
 
 
 @overload
@@ -801,9 +834,21 @@ def mpca_mahal(a: npt.ArrayLike) -> F64:
     ``(s - mean(s))**2 / var(s, ddof=1)``, so the sign ambiguity of the principal axis --
     which NumPy and MATLAB resolve differently -- cancels: the score is only ever squared.
     Hence no scikit-learn, and no sign-flip heuristics.
+
+    **A zero-variance score gives ``0/0`` -> all-NaN, and that is CORRECT.** The Stage-8 plan
+    expected MATLAB's ``mahal`` to *throw* on a rank-0 score (a dead lead makes every segment
+    identical) and treated the silent NaN here as a hole in the port. Measured against R2026a:
+    MATLAB returns all-NaN too, without complaint (``stage8/matlab_semantics.npz::
+    mahal_zero_var``). The feared hole was not there. The dead lead dies four lines further
+    on, at ``P_Detection.m:329``, on an empty ``cumsum`` -- see B47.
+
+    So the divide-by-zero is *replicated behaviour*, not an accident, and NumPy's
+    ``RuntimeWarning`` is suppressed rather than left to surface as noise from a correct run.
     """
     matrix = np.asarray(a, dtype=np.float64)
     centred = matrix - matrix.mean(axis=0)
     _, _, vt = np.linalg.svd(centred, full_matrices=False)
     score: F64 = centred @ vt[0]
-    return (score - score.mean()) ** 2 / np.var(score, ddof=1)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        out: F64 = (score - score.mean()) ** 2 / np.var(score, ddof=1)
+    return out

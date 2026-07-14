@@ -58,9 +58,9 @@ committed under `tests/goldens/crash/`.
 | B13 | `T_Detection.m:157,171` | `zerocrossings` is never cleared between beats. Beat *i* overwrites only elements `1..K`; if beat *i-1* left a **longer** vector behind, the tail survives — and after `:165`/`:167`/`:178` it holds **absolute sample positions**, which `find` then reports as crossings. **Unreachable from the pipeline** (like B31): it fires on **0 of 1849** corpus leads, and not by luck — `:67` low-passes at 20 Hz, capping crossing density at ~40/s, while `Check_Small_RR` floors RR at 250 ms, so over **26,725 beats the closest approach is −54 samples**. The door is FPT **column 4**, which *nothing* upstream polices (`Check_Small_RR` polices column 6), so a caller-supplied FPT opens it. Caught in the act in `stage7/synth__b13_stale_tail`: `isoPosition(3)` lands on **3517**, one sample *past* the end of its own search window. `fixed` re-preallocates per beat, borrowing what `:182` already does for `diffiso`. | replicated + `fixed` (Group C only) |
 | B14 | `Check_T_Wave.m:173,191` | Two ~10-line blocks are **unreachable**: `isempty(X) && ~all(Dy(X)<0)` is a contradiction, because `all([])` is `true` in MATLAB. | dead |
 | B15 | `T_Detection.m:478` | Hardcoded `Dx(..., 5)` where `lvl` is meant. **Stage 7 correction: "crashes below ~224 Hz" is an OVER-CLAIM.** The read sits behind a short-circuit chain (`length(loco_on_lvl)>1 && signal(TPEAK)<iso && …`), so column 5 is only *touched* when some beat has more than one WT on-peak **and** a T peak below the isoline. Measured at fs = 200 on the bundled record: it throws on **9 of the 12 leads and does NOT throw on aVL, V2, V3** — and a 12 s slice of lead I does not throw either (20 s is the shortest prefix that does). **A port that raises unconditionally below 224 Hz is wrong**; both the throw and the negative control are banked (`stage7/crash__b15_fs200_I`, `…_aVL`). The silent-wrong-level arm is live: `lvl` is `{5:346, 6:1236, 7:267}` across the corpus, so the column is wrong on **1503 of 1849** leads and actually flips `TON_vector` on **103**. `fixed` reads `lvl`. | replicated + `fixed` |
-| B16 | `P_Detection.m:383` | Writes column 6 (Pon) where column 7 (Poff) was meant — Pon is clobbered instead of Poff being clamped. | open |
-| B17 | `P_Detection.m:224` vs `:227` | The retry loop's entry test uses `and(...)` with `\|\| p<=on`; its continue test uses `xor(...)` with `&& p>=on`. Different, partly contradictory predicates. | open |
-| B18 | `P_Detection.m:294` | Uses the global `p(i,1)` where the block-local `p_pos(i,1)` is meant → the wrong beat for every block **after the first**. Only reachable with more than 50 beats, which is why `corpus.toml` keeps full-length records. | open |
+| B16 | `P_Detection.m:383` | **STATUS CORRECTED (Stage 8): `:382` IS UNREACHABLE. B16 IS DEAD CODE.** `:383` writes column 6 (Pon) where column 7 (Poff) was meant — but the guard above it, `if p_pos(i,7) > length(signal)`, **can never be true**. Proof: `p_pos(i,7)` is set at `:370`/`:373` to `p_pos(i,1) + k`, where `k` indexes `segments_pos(i, segmint+2:end)` and is therefore at most `segmint - 1`. So `Poff <= p_pos + segmint - 1`. If `Poff > length(signal)` then `p_pos + segmint > length(sum_sig)`, which takes `:294`'s segmentation branch — and **that always throws** (`:296`'s RHS is strictly shorter than its LHS; with B18 present it falls to `:299` and throws `badsubscript` instead). Either way the beat dies *before* reaching `:382`. **Measured: `:382` fires on 0 of 4815 corpus beats**, and Gate C's `B16 repaired` row is blank across every gate. A `fixed` arm is kept (it is a one-token change and unambiguously what was meant) but it is provably inert. | **replicated, DEAD** |
+| B17 | `P_Detection.m:224` vs `:227` | **SHARPENED (Stage 8).** With `A = not(valid minimum)` and `B = not(valid maximum)` — and at most one of the underlying tests can hold — `:224`'s `and(A,B) || p<=on` is true exactly when the candidate is **not** an extremum, while `:227`'s `xor(A,B) && p>=on` continues only while it **is** one. `A and B` excludes `A xor B`, so both can hold only when `p == on(i)` **exactly**. **Measured on the full corpus: `:224` fires on 17,041 of 24,876 beats (69%); `:227`'s body runs on 0, and `p == on(i)` happens 0 times.** The retry loop is dead everywhere. Its real consequence is that P peaks landing **outside** their own declared search window `[on, off]` are never rejected — **817 beats on 273 of 1849 leads**. The interval is decorative. `fixed` reuses `:224`'s predicate as the `while` test (the only reading under which the author's own comment is true) and moves **115 of 120** sampled leads — but **its output has no ground truth**: it resurrects a loop that has never executed anywhere, in any version of this toolbox. The *predicate* is defensible; the *result* is unvalidatable, and that is said out loud rather than buried. | **replicated + `fixed` (unvalidatable)** |
+| B18 | `P_Detection.m:294` | **STATUS CORRECTED (Stage 8): B18 IS NUMERICALLY INERT. It cannot change an FPT — only the *name of the exception*.** The register said "the wrong beat for every block after the first". True, but misleading: the wrong beat is always an **early** one, and an early beat never satisfies `p + segmint > length(sum_sig)`. So in block `a > 1` the condition is **false** where it should be true, control falls to `:299`'s `else`, and that indexes `sum_sig` past its end → **`MATLAB:badsubscript` at `:299`**. Under the `fixed` arm the condition is true, `:296` runs, and its RHS is shorter than its LHS → **`MATLAB:subsassigndimmismatch` at `:296`**. Same beat, same signal, different exception, never a different number. Reachable only with `numberit > 1` — **17 of 1849** corpus leads. The fixture that proves it (`stage8/seg__b18_numberit2`, with `stage8/seg__rightpad_block1` as the block-1 control) exists for no other purpose, and Gate C's `B18 repaired` row is **blank by construction, not by oversight**. | **replicated + `fixed` (inert)** |
 | B19 | `T_Detection.m:196-204` | The NaN-repair loop **deletes** `isoPosition(1)` (`:199`) instead of estimating it → the array shrinks to `N-2` where every consumer expects `N-1` → `:308` runs off the end. **Now observed, not just predicted** (`stage7/synth__b19_delete_first`): raw `isoPosition = [NaN, 6966, 9968, 12941]` → repaired `= [6966, 9968, 12941]` — **four in, three out** — followed by `MATLAB:badsubscript` at `:308`. **The loop runs on 0 of 1849 corpus leads**: `dIso` (assigned only in the `:201` arm) is absent from every banked `@isopos` checkpoint, and raw ≡ repaired on all 1849. Its *only* door is an **empty** `zerocrossings` — `:187-189` is dead code and can never assign the NaN — and B13 actively **hides** B19, because a stale tail refills the vector. Both doors are synthetic-only and unbuyable after 2026-08-03. `fixed` keeps the length. | replicated + `fixed` (Group C only) |
 | B20 | `Check_T_Wave.m:268` | Misplaced parenthesis: `round(k*(FPT(:,10)+(1-k)*FPT(:,7)))`. `T_Detection.m:529` has it right. | open |
 | B21 | `Create_Template.m:187` | Indexes `Matrix_ecg`'s columns with FPT beat numbers → out of bounds. | open |
@@ -88,6 +88,184 @@ committed under `tests/goldens/crash/`.
 | **B42** | `T_Detection.m:150-155` | **NEW (Stage 7). A live crash path.** The guard asks *"is there a full **second** before this beat?"* (`:150`) and its fallback then takes **half** a second (`:151`) **without re-asking**. So any beat reached through the post-pause branch whose **QRS onset** is `<= round(0.5·fs)` indexes `Dx` from a non-positive row and throws `MATLAB:badsubscript` at `:151`. The branch itself is live on real data — **5 of 1849** corpus leads take the half-second window — but none of them underflows; the crash needs a caller-supplied FPT, which `Annotate_ECG_Multi(…,'T')` accepts. Banked: `stage7/crash__half_second_window`. Replicated; no fix (the author's *intent* — a 1 s window or a 0.5 s one — is not recoverable from the source). | replicated |
 | **B43** | `T_Detection.m:210-212` | **NEW (Stage 7). A live crash path, and a shape rule rather than an empty-vector rule.** With fewer than **3** beats, `T_Detection` throws `MATLAB:badsubscript` at `:212`. `RR` is a *vector*, so an empty index keeps the **index's** orientation: with one RR interval, `RR(1:end-1)` is `RR(1:0)` → a `1×0` **row**, and `X = [RR(1:end-1), RR(2:end)]` is therefore `1×0` — **one row, zero columns**. `:211` sets `index = 1:size(X,1) = 1`, and `:212`'s `X(index,1)` asks for a column that does not exist. Two RR intervals give a genuine `1×1` column and `X` is `1×2`, which survives — **so the boundary is exactly three beats**, and all three cases are banked (`stage7/crash__one_beat`, `synth__nbeats2`, `synth__nbeats3`). Same *class* as B41, a different *mechanism*. Replicated; no fix. | replicated |
 | **B44** | `T_Detection.m:171,178` | **NEW (Stage 7).** B13's second face. When two consecutive **QRS onsets are equal**, the `k`-loop at `:171` is `1:0` and never runs — so on the **first** isoline iteration `zerocrossings` has never been assigned at all, and `:178`'s `find(zerocrossings)` throws **`MATLAB:UndefinedFunction`**. Same defect as the stale tail (the variable is loop-carried and never cleared); the difference is that at `i == 2` there is no stale value to inherit, so instead of *corrupting* the answer it *throws*. Banked: `stage7/crash__equal_onsets`. Fixed by B13's `fixed` arm, which preallocates per beat. | replicated + `fixed` |
+| **B45** | `P_Detection.m:351,353,356,368,370,373` | **NEW (Stage 8).** The delineation conflates **two index spaces**. `segments_pos(i,:)` column `j` is absolute sample `p_pos - segmint + j - 1`. But `area_*` is a `cumsum` index (a **column** index: `m` → `base + m - 1`) while `inflpoint_*` is a `find` over a `diff` (index `k` means the peak is at column `k+1`: `k` → `base + k`). One formula is applied to both, so they land **diagonally**: `:353` correct, `:356` one **late**, `:370` one **early**, `:373` correct — plus `:351`/`:368`, where `dsearchn` compares a diff-space index directly against a column-space one. Measured on 708 banked beats: the dominant defect is **Poff one sample EARLY on 696/708**; late-Pon fires on **1**. *The obvious repair — "add the missing `-1` to Pon", which is B11's shape — would have made the dominant site worse and left the real one untouched.* One defect, six sites, **one atomic toggle**. `fixed` moves **120 of 120** sampled leads. | **replicated + `fixed`** |
+| **B46** | `P_Detection.m:443-445, 459-461` | **NEW (Stage 8). A live crash path, and it is a *documented public option*.** `search_p`'s left clip reconstructs `p(1,1) = 2*wt_max - p_width + idx - 1` for a window that **starts at sample 1**, so the correct answer is simply `idx`. The other two branches get this right (`window_start + idx - 1`); only the clipped one invents an offset. Two faces: a **wrong position** (`clip__left_max`: `wt_max=17` → reports 9, not 1) and, for a small enough `wt_max`, a **non-positive** index that `:454` then reads → `MATLAB:badsubscript` (`clip__left_crash_max`, fs=500, `wt_max=4` → `p(1,1) = -5`). Reachable **only** with `take_wt_max = 0` — the half of `search_p` that had **zero ground truth** before this stage. `fixed` returns `idx`, removing both faces at once. | **replicated + `fixed`** |
+| **B47** | `P_Detection.m:443, 459, 316, 319` | **NEW (Stage 8).** Two faces of one habit — a guard written for a 0-based world in a 1-based language. **(a)** `wt_max - p_width == 0` makes `:443`'s strict `< 0` **false**, so control falls to `:449`'s `else`, which slices `filteredsignal(0 : 2*p_width)` — **index zero**, `MATLAB:badsubscript` at `:450`. A one-sample boundary between B46's wrong answer and a crash (`clip__boundary`). **(b)** When the template is degenerate, `:311`/`:312`'s `find(...,1,'first')` returns **empty**, and `if [] >= segmint-1` is `if []`, which MATLAB evaluates as **false** — so the two guards written to catch a degenerate template **cannot fire on a degenerate template**, and the 50 ms fallbacks below them are dead. `:327` then builds an empty `cumsum` and `:329`'s `(end)` throws. **That is what actually kills a dead lead — NOT `mahal`, which returns all-NaN without complaint** (measured; the plan expected a crash there and there is none). Banked: `synth__flat_lead` (throws at `:329`). | **replicated + `fixed`** |
+| **B48** | `P_Detection.m:190-192` | **NEW (Stage 8). A shape rule, not an empty-vector rule** — same species as B43, one function over. `:190` concatenates two **empty** `find` results and `:192` then assigns `all_wt_max(:,3) = -1`. **Assigning a column to an `N×0` matrix GROWS it to `N×3`**, so an empty search does **not** stay empty and `:196`'s `~isempty` is *true*. How many rows it grows to depends on the **orientation** of the empties, which depends on `numel(d_sum_sig_i)`: **1** (equal consecutive R peaks) → finds are `1×0` → concat `2×0` → **`2×3`, two phantom rows**; **2** (adjacent R peaks) → finds are `0×0` → concat `0×0` → **`1×3`, one phantom row**; **≥3** (normal) → finds are `0×1` → concat `0×1` → `0×3`, still empty → the `:205` fallback survives. The phantom rows carry position `0`, so `:197`'s `+ rpeak(i)` puts them **exactly on the R peak**. **Result: on a degenerate RR interval ECGdeli does not report "no P wave" — it reports a P wave on top of the QRS complex**, and the `:205`/`:247` fallback the author wrote for exactly this case is unreachable. Reachable from the public API (`Annotate_ECG_Multi(…,'P',FPT)`; nothing polices column 6). 0 of 1849 corpus leads; banked `synth__equal_rpeaks`. **No `fixed` arm** — the honest repair is the author's own fallback, but that is a guess about intent, and a midpoint of a 10-sample window is no more meaningful than a P wave on the R peak. Replicate, document, do not guess. | **replicated** |
+
+---
+
+## Stage 8 findings
+
+### ★★★ E37 — the P peak is **numerically undecidable**, and the plan's gate was unachievable
+
+Every prior stage found its written gate *insufficient*. Stage 8 is the first to find its
+written gate — *"P on/peak/off exactly match, all 12 leads, fs ∈ {250, 500, 1000}"* —
+**impossible**.
+
+`P_Detection.m:203` sorts an RR interval's wavelet extrema by `|amplitude|` descending
+(`sortrows(all_wt_max, [-6 -1])`) and **the winner becomes the P peak**. A symmetric feature
+has a symmetric wavelet response, so the top two candidates routinely agree to within a few
+ULP — and then the winner is decided by floating-point noise. MATLAB's own two values on
+`qtdb__sel104` lead 2 differ by **one ULP** (7e-18 on 0.024). Neither implementation is
+"right"; the algorithm is chaotic at that point.
+
+And it cannot be engineered away. The band-pass convolution alone is not bit-reproducible:
+measured against the banked `conv` goldens, `np.convolve`, `scipy.signal.convolve(method=
+'direct')`, `fftconvolve`, `oaconvolve` **and** an `lfilter` formulation (MATLAB's `conv.m` is
+implemented via `filter`) all land 1e-16…1e-15 from MATLAB, **none of them closer**. A ULP
+difference in `sum_sig` is inevitable, and `:203` amplifies it into a 30-sample jump.
+
+**Measured over the full corpus** (`tools/matlab/tally_stage8.py`):
+
+| | |
+|---|---|
+| beats where the top-2 `\|amp\|` agree to 1e-12 relative | **41 / 24,876** (0.165 %) |
+| leads containing at least one such beat | **35 / 1849** (1.89 %) |
+| leads where the port reproduces MATLAB's P columns **exactly** | **1828 / 1849** (98.86 %) |
+| leads that differ | **21** (23 P peaks) — **every one a measured near-tie, zero unexplained** |
+
+So the gate demands **exactness everywhere the answer is determined** and **pins the exact
+21-lead set where it is not** (`KNOWN_TIE_LEADS`). It is deliberately *not* a loosened
+tolerance: a tolerance would have swallowed **B48** — a real bug that moved a P peak by 30
+samples — inside the same noise band. An exact pin fails loudly when anything moves.
+
+### ★★ E38 — a 1-ULP tie can change the **number of beats**, and it woke a function that had been dead for eight stages
+
+E37's teeth are much sharper than "a P peak moved". On `qtdb__sel104` (5 s, 2 leads, 250 Hz),
+lead 1 beat 2 has two extrema (samples 58 and 90) whose `|amp|` is **bit-identical in the port**
+and separated by ~1 ULP in MATLAB. Then:
+
+1. `:203`'s tie-break (descending **position**) takes 90 for the port; MATLAB's 1-ULP edge takes 58.
+2. `Sync_Beats.m:130` takes the **cross-channel median** of the P peak: MATLAB
+   `round(median([58, 147])) = 103`; the port `round(median([90, 147])) = 119`.
+3. `Check_Position_ECG_Waves.m:62` requires beat *i*'s last peak to precede beat *i+1*'s first.
+   Beat 1's T peak is 114. `114 < 103` is **false** → MATLAB **deletes beat 1**. `114 < 119` is
+   true → the port keeps it.
+4. Final `FPT_MultiChannel`: **5 rows in MATLAB, 6 in the port.**
+
+And note *what made this visible at all*. `Check_Position_ECG_Waves.m:51` guards on
+`sum(FPT,1) > 0`, so on a QRS-only or QRS+T table the P column is all zero, fewer than two
+waves are selected, and **the entire function is a no-op**. Stage 5 measured it as invisible to
+all real data and could only test it synthetically (E24). **Stage 8 populates the P column, and
+on its very first real record the function deletes a beat.** A function that had been dead for
+eight stages is now load-bearing — which is exactly why the `'all'` end-to-end gate had to be
+bought rather than inferred.
+
+### ★★ E39 — `mahal` does **not** throw on a rank-0 score; the dead lead dies four lines later
+
+The plan named this the stage's most irreplaceable probe: *"`compat.mpca_mahal` computes
+`0/0` → a **silent NaN**. If MATLAB throws instead, the port has a hole it cannot see."*
+**Measured: MATLAB's `mahal` returns all-NaN, without complaint.** The feared hole was not
+there, and `mpca_mahal` was already correct. The "obvious crash" was a guess.
+
+What actually kills a dead lead is an **empty-template cascade**, and it is unregistered until
+now (B47b): `sum_sig ≡ 0` → `acc` all false → `meansegments_pos` all NaN →
+`template_distribution` NaN → `:311`'s `find` returns **empty** → `:316`'s `if [] >= segmint-1`
+is **false**, so the guard written for exactly this case cannot fire → `:327` builds a `1×0`
+`cumsum` → **`:329`'s `(end)` throws**. Four guards in a row that cannot fire, because `if []`
+is false in MATLAB.
+
+*The lesson: the plan's "most irreplaceable probe" measured the wrong thing, and the only
+reason we know is that it was actually run.*
+
+### ★ E40 — the line-number inverse was wrong, and Stage 7 shipped it
+
+`gen_stage7_goldens.m`'s `to_pristine_line` computes `L - sum(sites < L)`, comparing a
+**pristine** site number against an **instrumented** line number — two different coordinate
+systems. It silently miscounts by one whenever the throw lands in the window just below a site.
+None of Stage 7's four crash lines happened to fall in such a window, so it shipped correct
+answers *for the wrong reason*. Stage 8's dead-lead crash does fall in one: the old formula
+reported `:328` for a throw that is really at **`:329`** — a different line, with a different
+meaning (`area_minus = cumsum(...)` vs `thresh_minus = area_pwavetemp_minus(end)/...`), and the
+whole B47b mechanism above hangs on knowing which. Fixed in both generators by solving the
+inverse properly.
+
+### `:182` is **not** a defect — the `cell2mat` empty-drop reconciles it
+
+`p = cell(length(off), 3)` allocates `N-1` rows; `:182` fills only `N-2`; `cell2mat` **silently
+drops** the trailing `0×0`. So `p` has exactly `N-2` rows = `size(FPT(2:end-1,:), 1)`. Coherent.
+But it is the most dangerous line in the file to transcribe: a `list.append` that adds a row for
+the unsearched last interval shifts **every** downstream template-block index by one, and the
+failure surfaces 200 lines away. Pinned by `matlab_semantics.npz::cell2mat_rows` and by a shape
+assertion on all 1849 leads.
+
+### A right clip **always** dies, and B16 can therefore never fire
+
+`segmint = round(0.15·fs)` is **six times** `p_width = round(fs/40)` at every rate. So a P peak
+within `p_width` of the end is necessarily within `segmint` of it, which necessarily takes
+`:294`, which **always throws**. `search_p`'s right-clip arm is reachable; a record that reaches
+it can never produce a finished FPT. The same arithmetic kills B16 (see the register): `Poff ≤
+p_pos + segmint − 1`, so `Poff > length(signal)` implies `p_pos + segmint > length(sum_sig)` —
+`:294` again. Two registered/candidate defects, one structural reason, and neither is reachable.
+
+### Tolerance deviation — `sum_sig` and the composed band-pass
+
+| Path | Tolerance | Why |
+|---|---|---|
+| `filteredsignal`, `replaced_signal`, `sum_sig`, `Dx`/`Dx2` | `atol = 1e-10` | Two Gaussian convolutions (`fspecial` + `conv`, up to 1275 taps), the sigmoid blanking, and a bidirectional SWT. MATLAB's `conv` is not bit-reproducible by **any** NumPy/SciPy method (measured, see E37). |
+| Every integer FPT column | **exact**, except the 21 pinned near-tie leads (E37) | The integers are what bite; a loose tolerance here would have hidden B48. |
+
+### DEVIATION — the `:173` non-terminating loop
+
+`round(10e-3 · fs)` is **0 for fs < 50** (measured: `round(0.2) = 0` at fs=20, `round(0.4) = 0`
+at fs=40, `= 1` at fs=50). So `while on(x(i)) >= off(x(i)); off(x(i)) = off(x(i)) + 0; end`
+**never terminates**: MATLAB hangs. **The port raises `MatlabValueError` at the site instead.**
+This is the project's only deliberate behavioural deviation, and it is forced: an unbounded loop
+cannot be replicated in a test suite and **no golden can ever pin it**. The golden generator
+itself refuses to build such a fixture (`assert_no_widening`) rather than hang at 3 a.m.
+
+### ★ Gate C — the sabotage matrix
+
+The port was exact on the first run for the **fifth stage running**. That proves the code is
+right; it proves nothing about whether the gates would have caught it being wrong. 120 corpus
+lead-records, near-tie leads excluded (or every row would inherit 21 free hits and the matrix
+would lie):
+
+```
+                                       filtsig   replaced    sum_sig     on/off     wt_amp          p       FPTp   FPT[1:3]
+---------------------------------------------------------------------------------------------------------------------------
+B16 repaired (clamp col 7)                   .          .          .          .          .          .          .          . <- BLIND
+B17 repaired (retry loop lives)              .          .          .          .        115        115        115        115
+B18 repaired (block-local p_pos)             .          .          .          .          .          .          .          . <- BLIND
+B45 repaired (index spaces aligned)          .          .          .          .          .          .        120        120
+B46 repaired (clip reconstruction)           .          .          .          .          .          .          .          . <- BLIND
+B47 repaired (guards fire)                   .          .          .          .          .          .          .          . <- BLIND
+B48 repaired (no phantom rows)               .          .          .          .          .          .          .          . <- BLIND
+mround -> np.round (banker's)                .          .          .          3          .          3          .         51
+mconv_same -> np.convolve                   95         95         95          .         48         95         95         95
+mmean_rows -> axis=0                         .          .          .          .          .          .          .          . <- BLIND
+msortrows -> unstable, no tie-break          .          .          .          .          .          .          .          . <- BLIND
+dsearchn -> upper tie                        .          .          .          .          .          .          8          8
+mstd -> ddof=0                               .          .          .          .          .          .          .          . <- BLIND
+mmedian -> np.median                         .          .          .          .          .          .          .          . <- BLIND
+search_p gets filteredsignal                 .          .          .          .         22         22          .          .
+wavelet level x+1, not x                     .          .        120          .        120        120        120        120
+spline bank normalized                       .          .        120          .          .          .          .          .
+HP kernel: no identity spike               120        120        120          .        120        120        120        120
+```
+
+**Gate C caught Gate C.** The `search_p gets filteredsignal` row was blank on the first run —
+because `sabotage_stage8.py`'s own `_stage_values` hardcoded `replaced` when computing the `p`
+gate, so the gate could not see the sabotage *at all*. A gate that cannot fail, inside the
+script whose entire job is to find gates that cannot fail. Fixed; the row now moves `p` on
+**22/120** leads while `FPT[1:3]` stays blank — which **confirms** the claim it was written to
+test: under `take_wt_max = 1` the amplitude `p(1,2)` is written and never read, so wiring up the
+wrong signal is invisible in the output and visible **only** in `p` itself.
+
+**The blind rows, each explained and each with the fixture that covers it:**
+
+| Blind row | Why the corpus cannot see it | What covers it |
+|---|---|---|
+| **B16 repaired** | `:382` fires on **0 of 4815** corpus beats — and is **provably unreachable** (see the register). | Nothing, and nothing can. It is dead code; the proof is the coverage. |
+| **B18 repaired** | Inert **by construction** — it changes the exception, never a number. | `seg__b18_numberit2` (badsubscript at `:299`) vs `seg__rightpad_block1` (subsassigndimmismatch at `:296`). |
+| **B46 repaired** | The clip needs `wt_max` within `p_width` of an end. **0 of 3230** corpus beats, at any rate. | `clip__left_max`, `clip__left_min`, `clip__left_crash_max` — all synthetic, all searched not guessed. |
+| **B47 repaired** | Same, plus a degenerate template that no real lead produces. | `clip__boundary` (throws at `:450`), `synth__flat_lead` (throws at `:329`). |
+| **B48 repaired** | Needs equal or adjacent R peaks; `Check_Small_RR` keeps real ones apart. **0 of 1849**. | `synth__equal_rpeaks`, plus `semantics__empty_shapes` for all three shape regimes. |
+| **`mmean_rows` → `axis=0`** | Needs the PCA/Mahalanobis mask to keep **exactly one** segment. Never happens on real data (a dead lead keeps *zero*). | `matlab_semantics::mean_row_size` only. **An honest gap: no behavioural fixture reaches it.** Stated rather than papered over. |
+| **`msortrows` → unstable, no tie-break** | Measured: moves **0 of 120** clean leads **and 0 of the 21 near-tie leads** — on real data the amplitudes differ, however slightly, so the tie-break never arbitrates. | The `e2e__qtdb__sel104` fixture, where the port's two `\|amp\|` are **bit-identical** and the descending-position rule genuinely decides. E33's shape, one stage on: *a primitive can be essential to the project and invisible to the stage you are standing in.* |
+| **`mstd` → ddof=0** | `:306`'s `acc = tsq <= mean + std` threshold is robust to the ddof change on every corpus lead. | Nothing behavioural. Golden-pinned in `test_compat.py`; recorded as invisible here. |
+| **`mmedian` → `np.median`** | The two agree except on an **empty** selection, which needs a degenerate FPT. | `synth__nbeats3` (every template block skipped → the medians go NaN). |
 
 ---
 

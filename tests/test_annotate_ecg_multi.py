@@ -84,17 +84,20 @@ def test_the_error_goldens_point_at_a_real_signal() -> None:
 
 
 @pytest.mark.parametrize("flag", ["all", "PQRST", "PQRS", "P", "PT"])
-def test_flags_needing_p_are_not_ported_yet(flag: str) -> None:
-    """Five of the eight flags still need ``P_Detection``. Stage 8.
+def test_the_p_flags_now_run(flag: str) -> None:
+    """Stage 8's wiring: `:132-133` runs ``P_Detection`` per lead. **All eight flags now work.**
 
-    Stage 7 landed ``T_Detection``, so ``'QRST'`` and ``'T'`` now run end to end (their
-    parity gate is ``test_t_detection.py::test_annotate_ecg_multi_qrst_end_to_end``). The
-    rest still raise, and a ``NotImplementedError`` that names the stage is the honest
-    answer: returning a T-only table for ``process_flag='all'`` would be silently wrong --
-    and ``'all'`` is the **default**, so it is the flag a user reaches first.
+    These five raised ``NotImplementedError`` for eight stages. `:133` is the line that
+    retires it, and with it the last hole in the toolbox's entry point -- ``'all'`` is the
+    **default** flag, so until this stage a user calling ``Annotate_ECG_Multi(signal, fs)``
+    got an exception.
+
+    This asserts only that the dispatch runs and fills the P columns; the values are gated
+    against MATLAB in ``test_p_detection.py``.
     """
-    with pytest.raises(NotImplementedError, match=r"Stage 8"):
-        _annotate(flag)
+    mc, _cell = _annotate(flag)
+    assert mc.shape[1] == 13
+    assert np.count_nonzero(mc[:, 0:3]) > 0, "the P columns are empty -- P_Detection did not run"
 
 
 @pytest.mark.parametrize("flag", ["QRST", "T"])
@@ -110,10 +113,15 @@ def test_the_t_flags_now_run(flag: str) -> None:
     assert np.count_nonzero(mc[:, 9:12]) > 0, "the T columns are empty -- T_Detection did not run"
 
 
-def test_the_default_flag_is_all_and_therefore_also_unported() -> None:
-    """``:71``. No varargin means ``'all'``, not ``'QRS'``. Do not let it quietly do less."""
-    with pytest.raises(NotImplementedError):
-        _annotate()
+def test_the_default_flag_is_all_and_now_delineates_everything() -> None:
+    """``:71``. No varargin means ``'all'``, not ``'QRS'``. Do not let it quietly do less.
+
+    The toolbox's **default entry point**, gated end to end for the first time in the project.
+    """
+    mc, _cell = _annotate()
+    assert np.count_nonzero(mc[:, 0:3]) > 0, "no P wave"
+    assert np.count_nonzero(mc[:, 3:8]) > 0, "no QRS"
+    assert np.count_nonzero(mc[:, 8:12]) > 0, "no T wave"
 
 
 def test_unknown_flag_raises_matlabs_error() -> None:

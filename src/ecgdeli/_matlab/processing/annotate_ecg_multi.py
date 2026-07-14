@@ -1,8 +1,7 @@
 """Port of ``ECG_Processing/Annotate_ECG_Multi.m`` -- the toolbox's entry point.
 
-Detect per lead, vote across leads, delineate per lead, vote again. Stage 5 wires the
-``'QRS'``, ``'QRST'`` and ``'T'`` paths end to end. The flags that need ``P_Detection``
-raise :class:`NotImplementedError` until Stage 8 lands.
+Detect per lead, vote across leads, delineate per lead, vote again. **Stage 8 wires the last
+of it: every one of the eight flags now runs end to end, including the default, ``'all'``.**
 
 Two structural facts worth knowing before reading the code, because both look like
 mistakes and neither is:
@@ -29,6 +28,7 @@ from numpy.typing import ArrayLike
 
 from ecgdeli._errors import MatlabIndexError, MatlabValueError
 from ecgdeli._matlab.processing.check_r_peaks_multi import Check_R_Peaks_Multi
+from ecgdeli._matlab.processing.p_detection import P_Detection
 from ecgdeli._matlab.processing.qrs_detection import QRS_Detection
 from ecgdeli._matlab.processing.sync_beats import Sync_Beats
 from ecgdeli._matlab.processing.t_detection import T_Detection
@@ -72,8 +72,6 @@ def Annotate_ECG_Multi(
             identifier, so the message is what distinguishes them.
         MatlabIndexError: ``MATLAB:badsubscript`` for a supplied FPT with 0 rows and fewer
             than 6 columns. See B36.
-        NotImplementedError: for any flag that needs T_Detection or P_Detection. Stages 7
-            and 8.
     """
     sig = np.asarray(signal, dtype=np.float64)
 
@@ -108,12 +106,6 @@ def Annotate_ECG_Multi(
     # `:89-92`.
     if process_flag not in _FLAGS:
         raise MatlabValueError("", "ECG waves to detect not recognized")
-
-    if process_flag in _P_FLAGS:
-        raise NotImplementedError(
-            f"process_flag={process_flag!r} needs P_Detection (Stage 8), which is not ported "
-            f"yet. Stage 7 wires 'QRS', 'QRST' and 'T'."
-        )
 
     # `:97-109`. QRS detection, or re-checking against a supplied FPT, lead by lead.
     fpt_cell: list[F64] = []
@@ -163,7 +155,17 @@ def Annotate_ECG_Multi(
     for i in range(noc):
         if process_flag in _T_FLAGS:  # `:127`
             fpt_cell[i] = T_Detection(sig[:, i], fs, fpt_cell[i])  # `:128`
-        # `:132-134`. P_Detection lands in Stage 8; the guard above keeps us out of here.
+        if process_flag in _P_FLAGS:  # `:132`
+            # `:133`. T and P are independent given QRS -- T reads columns 6 and 8 and writes
+            # 9-12; P reads 5 and 6 and writes 1-3. Neither reads the other's output, so the
+            # order inside this loop is free. It is the source's order all the same.
+            #
+            # B34 GOES LIVE HERE. `Sync_Beats`'s twelve `round(median(...))` reductions have
+            # no `>0` mask, so a lead that found no P contributes its **0 sentinel** to the
+            # cross-channel consensus and drags the median down. Latent since Stage 5, live
+            # from this line. It is Stage 10's problem; it is noted so that it is not a
+            # surprise when the feature arrays come out wrong.
+            fpt_cell[i] = P_Detection(sig[:, i], fs, fpt_cell[i])  # `:133`
 
     # `:138`. Unconditional, and the second Sync_Beats of the 'QRS' path. See the module
     # docstring: this is not redundant work to be optimised away, it is the specification.
