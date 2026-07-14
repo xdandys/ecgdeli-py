@@ -45,14 +45,14 @@ committed under `tests/goldens/crash/`.
 | B1 | `Sync_Channels.m:143` | Calls `Sync_Class`, which **does not exist in the repo**. The function cannot run. Nothing calls it. | open |
 | B2 | `Sync_Channels.m:169` | Sorts by column 3 (P-offset) instead of 6 (R); the permutation is applied to one output but not the other, so the two returns come back mutually misaligned. Unreachable in practice — B1 kills the function first. | open |
 | B3 | `Sync_R_Peaks.m:123` | No `isempty(M)` guard (both siblings have one) → throws when no beat is accepted. **Line corrected from :122 (E13):** `:122` builds the 0×13 zeros table happily; `:123`'s `sort(M(:,6))` is what dies. The guard *belongs* at :122. `matlab` raises `MatlabIndexError("MATLAB:badsubscript")`, asserted against the crash golden's own identifier; `fixed` adds the siblings' guard and returns an empty FPT. | **fixed** |
-| B4 | `QRS_Detection.m:271` | `QRS_region` is built from the **untrimmed** `R_Synced`, which is then trimmed on the following lines and indexed with **trimmed** row numbers → row misalignment whenever trimming fires. Bisect with the `@qrs_region` and `@qrs_vectors` checkpoints. | open |
-| B5 | `QRS_Detection.m:278` | Tests `R_Synced(1)+WB` where `R_Synced(end)` is meant, then keeps the tail. | open |
+| B4 | `QRS_Detection.m:271` | `QRS_region` is built from the **untrimmed** `R_Synced`, which is then trimmed on the following lines and indexed with **trimmed** row numbers → row misalignment whenever trimming fires. Bisect with the `@qrs_region` and `@qrs_vectors` checkpoints. | **fixed** |
+| B5 | `QRS_Detection.m:278` | Tests `R_Synced(1)+WB` where `R_Synced(end)` is meant, then keeps the tail. | **fixed** |
 | B6 | `Check_Small_RR.m:59` | The `d1 > d2` roughness comparison **is inverted** — it removes the beat whose removal leaves the *rougher* rhythm. **Line corrected from :57 (E12)** (:57 merely defines `d1`), and the verdict upgraded from "appears inverted" to proven — see below. `fixed` inverts the comparison. | **fixed** |
-| B7 | `QRS_Detection.m:156` | `rms_Dx_base` is never preallocated; for signals under 4 s, `n2 = -1` and the `if ~n2` guard takes the wrong branch → "Undefined variable". **Measured: throws `MATLAB:UndefinedFunction`.** | open |
+| B7 | `QRS_Detection.m:156` (declared) → **`:186` (throws)** | `rms_Dx_base` is never preallocated; for a signal under 4 s, `n2 = -1`, `~n2` is **false** (any non-zero is truthy), so the per-block `else` is taken — and its loop header `for i=1:n2+1` is `for i=1:0` and never runs. **Line corrected (E19):** the throw is at **`:186`** (`rms_Dx = threshold(H)*rms_Dx_base`), the *first use*, thirty lines below the missing declaration. `tests/goldens/crash/B7_short_signal.npz` has carried `stack_line = 186` since Stage 0. **Measured: `MATLAB:UndefinedFunction` at `QRS_Detection:186`.** `fixed` sets `n2 = 0`, routing a short signal into the whole-signal branch that already exists three lines away for exactly this case. | **fixed** |
 | B7b | `Remove_QRS_single.m:99` | **Register entry corrected — see below.** The missing `i < size(FPT,1)` guard is real, but reaching it needs `FPT(i,6) == 0`, not merely a single-beat FPT. | open |
 | B8 | `Create_Template.m:55` | `if isempty(varargin), varargin='ECG'; end` makes `varargin` a char array; the next `varargin{1}` throws. **The documented default call cannot run.** Also holds the repo's only `randn` (`:136`), on an early-return warning path. | open |
 | B9 | `T_Detection.m:226,239` | The MP/SP loop indexes `TPOS_vector(i)` / `FPT(i,·)` with the **loop counter** instead of `Ind_QRS_normal(i)` → the carefully-computed "rhythmically normal beats" selection is silently discarded. (`QRS_Detection` does the same thing *correctly*, which proves the intent.) Same bug at `Check_T_Wave.m:131`. | open |
-| B10 | `QRS_Detection.m:245` | `cell(3)` creates a **3×3** cell array, not 3×1. Works only by accident of linear indexing. | open |
+| B10 | `QRS_Detection.m:245` | `cell(3)` creates a **3×3** cell array, not 3×1. Works only by accident of linear indexing. | replicated |
 | B11 | `T_Detection.m` (~25 sites) | **Systematic but inconsistent off-by-one** converting window-relative indices to absolute samples (`+offset` where `+offset-1` is meant). ~4 sites are correct. T peaks and onsets land one sample late. **Port index-for-index; do not "tidy".** | open |
 | B12 | `T_Detection.m:120` | The right search bound is the midpoint to the **previous** R — i.e. before the left bound — so the `find` is almost always empty and the fallback always fires. | open |
 | B13 | `T_Detection.m:157` | `zerocrossings` is never cleared between beats; a stale tail can survive into `find`. | open |
@@ -68,13 +68,212 @@ committed under `tests/goldens/crash/`.
 | B23 | `T_Detection.m:253` | No empty-guard on the four `median(...)` calls → `T_type` can be `NaN`, which then silently takes the negative branch. `Check_T_Wave` guards this; `T_Detection` doesn't. | open |
 | B24 | `QRS_Detection.m:53` | `size(varargin,1)==2` is never true for a row cell → the `'mute'` option is **unreachable**. | dead |
 | B25 | `ExtractIntervalFeaturesFromFPT.m:71-81` | Hardcoded `2.*` samples→ms factor **assumes fs = 500 Hz**; wrong by 2× on the bundled 1000 Hz example. Prime `fixed`-mode candidate. | open |
-| B26 | `QRS_Detection.m:428` vs `Check_R_Peaks_Multi.m:237` | `donoff` is 25 ms in one and 20 ms in the other; **both comments say 20 ms**. | open |
+| B26 | `QRS_Detection.m:428` vs `Check_R_Peaks_Multi.m:237` | `donoff` is 25 ms in one and 20 ms in the other; **both comments say 20 ms**. | **fixed** |
 | **B27** | `Get_P_Morphology.m:58,226` | **NEW.** Both `designfilt` calls hardcode `'SampleRate', 1000`, ignoring the `samplerate` argument entirely. Same class as B25. | open |
 | **B28** | `Annotate_ExampleECG.m:102,110` | **NEW.** The example extracts `FPT_Cell{3,1}` and plots `ecg_filtered_isoline(:,3)` — that is **lead 3**, while the variable is named `FPT_LeadI` and the comment says Lead I. Not a library bug, but a landmine in Stage 12's "reproduce the example's figures" gate. | open |
 | **B29** | `ECG_High_Filter.m:105` | **NEW (Stage 2).** The Butterworth branch is guarded by `if case_var==1 \|\| case_var==3` — case 1 is **Smooth**, case 3 is Butterworth. So asking for the `'Smooth'` high-pass silently gets you a **Butterworth** one: ECGdeli has no smooth high-pass, and the dispatch accepts the word then ignores it. `ECG_Low_Filter` has a real three-way `switch`, which is what makes this look like an omission rather than a design. **Measured: `max\|hp_S − hp_B\| = 0.000e+00` at all five sample rates.** Consequence: `ECG_High_Low_Filter(…,'S')` is a *hybrid* — Butterworth HP + genuinely smoothed LP — and nothing in the source says so. | replicated |
 
 | **B30** | `Sync_R_Peaks.m:118` | **NEW (Stage 3).** The comment reads "Remove beats that were accepted", but `pos_mat(i,j)` is written at `:97` for every beat that **matched** within `Time_Limit`, whether or not it went on to clear the vote at `:104`. So this line also deletes beats the vote **rejected** — they end up in neither `M` nor the surviving `FPT_Cell` and are silently dropped. Both siblings do the same (`Sync_Beats.m:153`, `Sync_Channels.m:156`), which suggests a copy-paste rather than three independent slips. | replicated |
 | **B31** | `Check_Small_RR.m:77` | **NEW (Stage 3).** `removed_index` is computed **by value** — `~ismember(FPT(:,6), FPT_Checked(:,6))` — not by position. Two beats sharing an R sample value therefore both report as removed, or neither does. This is reachable: `Sync_R_Peaks.m:105` fills column 6 with `round(median(...))` across channels, which can collide. All three callers use `removed_index` to delete rows from their per-channel tables, so a misreport **silently misaligns the channels against each other** — the worst failure mode in the file, because nothing downstream can detect it. | replicated |
+| **B32** | `QRS_Detection.m:323-328` / `Check_R_Peaks_Multi.m:132-137` | **NEW (Stage 4).** `Ind_QRS_normal` is empty for **any record with fewer than 5 beats** — `find(index)` yields at most N−2 entries, `+1`, and then `(2:end-1)` needs three of them to survive. MATLAB then walks off a cliff, quietly: `quantile([])` is NaN → the IQR mask is all-false → `QRS_Matrix_selected` is empty → `:324` takes the `mean(QRS_Matrix, 2)` fallback **of a (2·WB+1, 0) matrix**, which is a column of NaN → `R_type = sign(NaN) = NaN` → `if R_type>=0` at `:352` is **false** → every biphasic beat silently takes the **negative** arm, whatever the lead's actual polarity. Same class as B23. Not exotic: the committed snippet `snippets_fpt/mitdb__106.npz` carries a **4-beat** FPT. **No fix behind the flag** — see below. | replicated |
+| **B33** | `Check_R_Peaks_Multi.m:124` / `QRS_Detection.m:315` | **NEW (Stage 4).** The ±WB template window `signal(R−WB : R+WB)` is **not bounds-checked**. In `QRS_Detection` the head is protected by the `:274-277` trim and the tail *only* by B5 — which tests the wrong end and therefore never fires. `Check_R_Peaks_Multi` clamps **neither** end and takes a **caller-supplied** FPT, so it is genuinely reachable. **Measured: throws `MATLAB:badsubscript` at `Check_R_Peaks_Multi:124`**, in both directions (see the probe table). | replicated |
+
+---
+
+## Verified against MATLAB during Stage 4
+
+Not predictions. Each was executed on R2026a and is committed under
+`tests/goldens/stage4/branches.npz`.
+
+| Probe | MATLAB behaviour (measured) |
+|---|---|
+| `QRS_Detection(sig(1:3000), 1000)` — 3 s | throws `MATLAB:UndefinedFunction` **at `QRS_Detection:186`** (B7) |
+| `QRS_Detection(linspace(-1,1,10000)', 1000)` — a ramp | throws `MATLAB:badsubscript` **at `Sync_R_Peaks:123`** — B3, reached *through* `QRS_Detection` |
+| `QRS_Detection(sin(2π·0.5·t), 1000)` | **does not throw**: warns, returns `[]` — the `:284` "too few beats" exit |
+| `QRS_Detection(zeros(5000,1), 1000)` | **does not throw**: warns, returns `[]` — the `:76` flat-lead exit |
+| `Check_R_Peaks_Multi(sig(1:5000), 1000, FPT_of_10s)` | throws `MATLAB:badsubscript` at `:124` — *"Index exceeds the number of array elements. Index must not exceed 5000."* (B33) |
+| `Check_R_Peaks_Multi(sig, 1000, FPT with beats at 1..20)` | throws `MATLAB:badsubscript` at `:124` — *"Array indices must be positive integers or logical values."* (B33, the other direction) |
+| `Check_R_Peaks_Multi(sig, 1000, a 2-beat FPT)` | **does not throw**: the `:89` guard returns `[]` |
+
+---
+
+## Stage 4 findings
+
+### The two fixtures that were *supposed* to reach B33 did not — and that is the finding
+
+The first attempt moved **beat 2** to sample 5, and **beat *end−1*** to five samples from the
+end, expecting the ±WB template window to run off the signal. MATLAB returned a clean 17×13
+table both times.
+
+The reason is structural, and it constrains the bug permanently. `Ind_QRS_normal` is
+`find(index)+1` **trimmed by `(2:end-1)`**. The survivor list is sorted ascending, so beat 2 —
+if it survives the Poincaré test at all — is always its **first** entry, and beat *nR−1* always
+its **last**. The trim drops both, every time. The template can therefore only ever read beats
+**3 … nR−2**, and the per-beat loop below it never indexes the signal at all: it only compares
+`I_ext` against the region bounds.
+
+B33 needs an *interior* beat within WB of an edge. Three fixtures reach it, and all three are
+things a user can actually do:
+
+* **reuse an FPT after cropping the signal** — the realistic one, and exactly what a
+  re-filtering workflow does;
+* an FPT whose beats are **packed into the first 20 samples** (a badly labelled table);
+* the same, packed against the end.
+
+The lesson generalises past this bug: *a hypothesised crash path is not a crash path until
+MATLAB has been made to take it.* Two plausible fixtures, both wrong — and a green test suite
+would have recorded B33 as "replicated" while never once executing the raise.
+
+### B7 throws at `:186`, not `:156` — and the crash golden had said so since Stage 0
+
+The register blamed `QRS_Detection.m:156` (the missing `rms_Dx_base` preallocation).
+`tests/goldens/crash/B7_short_signal.npz` has carried `stack_line = 186` since **Stage 0**, and
+Stage 4's own probe re-measured it: the throw is at `:186` —
+`rms_Dx = threshold(H)*rms_Dx_base`, the **first use**, thirty lines below the missing
+declaration and inside the `H` loop.
+
+This is the *third* time a banked golden already contained the answer to a question the register
+got wrong (cf. E13, where `B3_sync_r_peaks_empty.npz` had said `:123` all along). The port
+raises at first use, so its stack corresponds to MATLAB's. Erratum **E19**.
+
+### `rms_Dx_base` is stateful across repetitions, and no golden we had could see it
+
+`:156` resets `NR_vec` on every repetition. `rms_Dx_base` and `Tl`, three lines away, are
+**never** cleared. `Tl` is then reassigned *from the data* at `:230`, so `n1 = floor(fs·Tl)`
+changes per repetition — and if `Tl` grows past the record length, `n2 = −1`, the block loop
+`for i=1:n2+1` does not execute at all, and the **previous** repetition's `rms_Dx_base` is
+silently reused. (`n2 < 0` on the *first* repetition is B7: a crash instead.)
+
+The asymmetry between the reset `NR_vec` and the un-reset `rms_Dx_base` is the single most
+fixable-looking thing in the file, and hoisting the repetition body into a helper — the obvious
+refactor — repairs it invisibly.
+
+**The one deep golden that existed before Stage 4 structurally could not see this.**
+`example10s/lead01` has `Tl = [4, 2.328, 2.376]` and `n2 = [1, 3, 3]`: `Tl` *shrinks*, so
+`rms_Dx_base` is rewritten in full every pass, and a port that cleared it would have passed.
+`tools/matlab/tally_stage4.py` answers "does any corpus record actually reach it" from MATLAB's
+own checkpoints, and commits the answer instead of assuming one.
+
+### B32 gets no fix behind the flag, deliberately
+
+The tempting repair is to fall back to *all* beats when none is rhythmically normal. That is an
+**invention**: `:323` already has an `isempty(QRS_Matrix_selected)` guard and the author did not
+extend it to an empty `QRS_Matrix`. Nothing in the source — no sibling, no comment, no adjacent
+guard — says what the template should be when no beat qualifies, so a "fix" would put the port's
+only unvalidatable branch on its hottest path. Same posture as B29.
+
+It is not cosmetic, and the test proves it: guarding the NaN and assuming a positive `R_type`
+**moves R peaks** on the 4-beat fixture. Stage 10's clinical metrics (§6.5) can decide whether
+that movement is an improvement. This stage's job is to record that the behaviour is
+load-bearing, not to guess.
+
+### B33 gets no fix in `Check_R_Peaks_Multi`, for the same reason
+
+`fixed` mode's **B5** repair retires `QRS_Detection`'s instance for free — the tail beats whose
+window overruns are exactly the ones B5's clamp was meant to trim. The `Check_R_Peaks_Multi`
+instance stays: clamping there would mean inventing a policy for a beat that has no window, and
+because the FPT is caller-supplied that is a real decision rather than an obvious one.
+
+### ★ The FPT gate is BLIND to two of the primitives the stage depends on
+
+The negative controls were pointed at all six compat primitives `QRS_Detection` uses.
+**Two of them cannot be caught by the FPT on any record in the corpus.** Measured, across all
+five Tier-1 records (250 / 257 / 360 / 500 / 1000 Hz):
+
+| Sabotage | FPT goes red? | Caught by |
+|---|---|---|
+| `mdecimate` → naive `y[::r]` | **never** | `@dx_ready` checkpoint only |
+| `mstd` → `ddof=0` | **never** | `@dx_ready` checkpoint only |
+| `mround` → `np.round` | at 250 and 500 Hz | FPT |
+| `mquantile` → NumPy default | at 250 Hz | FPT |
+| `swd[x-1]` → `swd[x]` | at 250 and 1000 Hz | FPT |
+| `I_ext` loses its `+1` | every record | FPT |
+
+Neither blindness is luck; both are structural.
+
+* **`mstd`.** `Dx` is divided by `std(Dx)`, and every threshold downstream is a *quantile of
+  `Dx`* — `saturation`, `Thend`, `rms_Dx_base`. The sweep is therefore **scale-invariant**,
+  and the `ddof` simply cannot reach the output.
+* **`mdecimate`.** The wavelet sweep only produces a **seed**. `select_qrs_peaks` then
+  re-derives R, Q and S from the extrema of the *original* signal within ±2·WB (±100 ms), so a
+  one-sample phase error in the decimated domain is absorbed whole. And at 500 Hz `r == 1`
+  anyway, while 250/257/360 Hz never decimate at all — so the `r > 1` phase offset (E6) has
+  exactly one rate where it is even live, and the refinement eats it there.
+
+**Consequence.** A Stage-4 gate built only on the committed FPT goldens would have passed a
+port carrying E6's decimate bug, and one with the wrong `ddof`. What actually pins them is the
+`@dx_ready` checkpoint — which exists only because `make goldens-deep` was repaired and run
+(E20). Had that stayed broken, this stage would have shipped green with two unpinned
+primitives underneath it.
+
+`test_the_fpt_cannot_see_mdecimate_or_mstd_on_any_record` asserts the blindness explicitly, in
+both directions, so that nobody later "simplifies away" the Tier-2 checkpoint tests believing
+the FPT covers them.
+
+### B32 is not a "fewer than 5 beats" bug — the real fixture said so
+
+The synthetic fixture written first was a 4.5 s cut, on the theory that `Ind_QRS_normal` is
+empty exactly when there are fewer than 5 beats. The cut produced **8** beats and the test
+failed on its own premise.
+
+`Ind_QRS_normal` is *also* empty whenever the Poincaré test rejects all but two beats — and on
+an **irregular rhythm** that happens with a full complement of them. The fixture is now EDB
+`e0108` lead 2 (ST-T database, 250 Hz): **9 beats, and `R_type` is still NaN.** The corpus
+tally counts **203 leads** with a NaN template.
+
+Had the synthetic fixture been kept, the register would have carried a materially wrong
+description of when B32 fires.
+
+### `'peaksQRS'` is indistinguishable from the default path on a clean lead
+
+On lead 1 of the bundled record, `QRS_Detection(x, fs, 'peaksQRS')` returns a table **identical
+to the default path**: on a dominantly-positive QRS, the plain maximum inside the region *is*
+the extremum the dominant-type template picks, and the adjacent minima *are* Q and S.
+
+So a `'peaksQRS'` test written on lead 1 would pass against a port that never implemented the
+branch. It separates on **aVR** (lead 4), where the dominant QRS is negative — the default path
+follows `R_type < 0` to the minimum and `'peaksQRS'` takes the maximum, and all five QRS columns
+move. That is why `gen_stage4_goldens.m` banks lead 4 alongside lead 1.
+
+### `MANIFEST.json` was recording 58,000 gitignored files
+
+`mat2npz` wrote a SHA-256 entry for **every** golden, Tier-2 included. Invisible while the deep
+tree held one record (388 entries, 88 KB); the first real corpus sweep turned it into **57,993
+entries and 14.3 MB** — a committed file that was itself, by a wide margin, the biggest
+contributor to the `check-size` budget it was supposed to help police.
+
+It was also meaningless: the deep tree is gitignored and regenerated per machine, so pinning a
+hash for each of its 58,000 files in a **committed** file records nothing anyone can verify.
+The manifest now describes only what is in git (70 files, 14 KB) plus a one-line summary of the
+local tier.
+
+### The one line that differs in 150 shared lines
+
+`QRS_Detection.m:297-448` and `Check_R_Peaks_Multi.m:106-257` are a verbatim copy of one
+another. Diffed token by token, **exactly one line inside the shared region differs**:
+
+| | `QRS_Detection.m:428` | `Check_R_Peaks_Multi.m:237` |
+|---|---|---|
+| `donoff` | `round(25e-3*samplerate)` | `round(20e-3*samplerate)` |
+
+Both comments read `%Place QRSon 20ms prior to Q wave`. That is B26, and it is why the shared
+block in `_matlab/processing/_shared.py` is parameterized by `(WB, donoff)`.
+
+PORTING-PLAN §7 also lists `WB` as a difference — `round(0.05*fs)` vs `ceil(50e-3*fs)`. It is a
+real difference in the *source* and a **no-op on every rate in the corpus**: both give
+13/13/18/25/50 at 250/257/360/500/1000 Hz, and they diverge only when `fs mod 20` lands in 1…9.
+It is transliterated verbatim and deliberately **not** given a test, because a test built around
+it could not fail.
+
+### Why `R_Synced` and `QRS_region` are two arguments and not one
+
+`select_qrs_peaks(signal, R_Synced, QRS_region, WB, donoff)` takes the beats and their search
+windows as **independent** arguments of possibly different lengths. That is not an API
+convenience — it is what keeps **B4** expressible. `QRS_Detection` builds `QRS_region` from the
+*untrimmed* `R_Synced` at `:271` and trims `R_Synced` on the next lines, so the beat loop indexes
+the regions with trimmed row numbers. Fuse the two arguments, derive the window from the beat,
+and the bug is silently fixed — which would be the single easiest way to lose this stage's
+parity gate without anyone noticing.
 
 ---
 

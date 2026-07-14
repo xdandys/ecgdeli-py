@@ -105,6 +105,22 @@ sha256 = "e127007170e650a3dddb0766bbdb1d89acedc9fda21866055deddafd5e5d0d6d"
   vars = ["Template", "R_type", "QRS_Matrix", "QRS_Matrix_selected", "MP",
           "Ind_QRS_normal", "SCORE", "D1", "Thl1", "Th11", "Th12", "Th21", "Th22", "I_ext"]
 
+  # PER-BEAT ground truth for the Q/R/S selection cascade -- the hardest loop in
+  # the file. `@qrs_vectors` carries the finished RPOS/QPOS/SPOS vectors, which
+  # tell you a beat is wrong but not WHY; only `amplitude`, `index`, `Qpeak` and
+  # `Speak` distinguish a bad msort tie from a bad ratio from a bad R_type. The
+  # site sits INSIDE the `else` (>=2 extrema) arm, after the biphasic/positive/
+  # negative if-chain, because that is the only place where all four are freshly
+  # assigned for the current beat -- one line lower and they would be the PREVIOUS
+  # beat's values whenever this one took the isempty or single-extremum branch.
+  [[file.site]]
+  line = 423
+  expect = "            end"
+  where = "after"
+  tag = "QRS_Detection@beat_pick"
+  vars = ["i", "tmp_ZC", "amplitude", "index", "Qpeak", "Speak",
+          "RPOS_vector", "QPOS_vector", "SPOS_vector"]
+
   # B26: donoff is 25 ms here and 20 ms in Check_R_Peaks_Multi; both comments say 20.
   [[file.site]]
   line = 472
@@ -119,6 +135,67 @@ sha256 = "e127007170e650a3dddb0766bbdb1d89acedc9fda21866055deddafd5e5d0d6d"
   expect = "FPT(remove+1,:)=[];"
   where = "after"
   tag = "QRS_Detection@exit"
+
+# ---------------------------------------------------------------------------
+# Check_R_Peaks_Multi  (Stage 4)
+#
+# :106-257 is a VERBATIM copy of QRS_Detection.m:297-448 -- diffed token by
+# token, the only line that differs inside the shared block is `donoff` (B26:
+# 20 ms here, 25 ms there, and both comments say 20). Outside it, everything
+# differs: the pre-filter (high-pass only below 500 Hz, where QRS_Detection
+# always band-passes 0.5-30), no decimation, no wavelet, no vote, no RR<250ms
+# prune, and QRS_region comes straight off the caller's FPT(:,6) instead of the
+# untrimmed R_Synced (so no B4).
+#
+# It had ZERO sites and ZERO goldens before Stage 4 -- the port would have been
+# validated entirely by proxy through its twin. These four fix that, and the
+# licence expires 2026-08-03.
+# ---------------------------------------------------------------------------
+[[file]]
+path = "ECG_Processing/Check_R_Peaks_Multi.m"
+sha256 = "c60fa8c82ad581de8583e02aca951da3c5c085c6c064bc12f29b6ffe24bfc60b"
+
+  # The <3-beat exit. Unlike QRS_Detection's, this one fires BEFORE anything is
+  # built -- there is no QRS_region and no FPT to inspect.
+  [[file.site]]
+  line = 92
+  expect = "    return"
+  where = "before"
+  tag = "Check_R_Peaks_Multi@exit_too_few"
+
+  # The twin of QRS_Detection@template. R_type is a single scalar that flips the
+  # whole classifier, and it is NaN whenever fewer than 5 beats survive the
+  # Poincare selection (B32) -- which then silently takes the negative branch.
+  [[file.site]]
+  line = 137
+  expect = "R_type=sign(max(Template)+min(Template));"
+  where = "after"
+  tag = "Check_R_Peaks_Multi@template"
+  vars = ["Template", "R_type", "QRS_Matrix", "QRS_Matrix_selected", "MP",
+          "Ind_QRS_normal", "SCORE", "D1", "Thl1", "Th11", "Th12", "Th21", "Th22",
+          "I_ext", "WB", "QRS_region", "R_Synced"]
+
+  # Per-beat, inside the `else` arm. See QRS_Detection@beat_pick for why it must
+  # sit exactly here and not one line lower.
+  [[file.site]]
+  line = 232
+  expect = "        end"
+  where = "after"
+  tag = "Check_R_Peaks_Multi@beat_pick"
+  vars = ["i", "tmp_ZC", "amplitude", "index", "Qpeak", "Speak",
+          "RPOS_vector", "QPOS_vector", "SPOS_vector"]
+
+  # B26 lives at :237, just above. Also the one structural difference from
+  # QRS_Detection: FPT is the CALLER's table, so columns 1-3 and 9-13 must
+  # survive. A QRS-only input FPT cannot see that -- the golden needs a PQRST one.
+  [[file.site]]
+  line = 264
+  expect = "FPT(:,8)=QRSoffPOS_vector;"
+  where = "after"
+  tag = "Check_R_Peaks_Multi@qrs_vectors"
+  vars = ["FPT", "RPOS_vector", "QPOS_vector", "SPOS_vector",
+          "QRSonPOS_vector", "QRSoffPOS_vector", "donoff", "QRS_region", "R_Synced",
+          "R_type", "WB"]
 
 # ---------------------------------------------------------------------------
 # T_Detection  (Stage 7) -- the densest concentration of replicated bugs

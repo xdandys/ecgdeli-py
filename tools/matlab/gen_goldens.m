@@ -107,7 +107,33 @@ for k = 1:nleads
     ECGDELI_CKPT_FLUSH();
 end
 
-[~, FPT_Cell] = Sync_Beats(FPT_Cell, fs);              % Annotate_ECG_Multi:117
+[FPT_MC_qrs, FPT_Cell] = Sync_Beats(FPT_Cell, fs);     % Annotate_ECG_Multi:117
+
+% Annotate_ECG_Multi.m:100 -- the fpt_flag path. This is the ONLY call site of
+% Check_R_Peaks_Multi in the whole toolbox, and the default 'all' chain never
+% reaches it, so the self-check below is untouched by this block. It is driven
+% here because the deep sweep is the only thing that will ever see that function
+% at all five sample rates with a live licence, and before Stage 4 it had not one
+% byte of ground truth anywhere.
+%
+% It CAN throw: it puts no bounds check on the +-WB template window (B33), and it
+% takes a caller-supplied FPT, so a beat within WB of either edge indexes off the
+% end. That throw is a golden like any other -- but it must not cost us the T/P
+% checkpoints for the rest of the record, hence the per-lead try/catch.
+CRPM_Cell = cell(nleads, 1);
+CRPM_Err  = cell(nleads, 1);
+for k = 1:nleads
+    ECGDELI_CKPT_BEGIN(fullfile(rdir, sprintf('lead%02d', k), 'Check_R_Peaks_Multi'));
+    try
+        CRPM_Cell{k} = Check_R_Peaks_Multi(isoline(:, k), fs, FPT_MC_qrs);
+        CRPM_Err{k}  = '';
+    catch ME
+        CRPM_Cell{k} = [];
+        CRPM_Err{k}  = ME.identifier;
+    end
+    ECGDELI_CKPT_FLUSH();
+end
+save(fullfile(rdir, 'crpm.mat'), 'FPT_MC_qrs', 'CRPM_Cell', 'CRPM_Err', '-v7');
 
 for k = 1:nleads
     ECGDELI_CKPT_BEGIN(fullfile(rdir, sprintf('lead%02d', k), 'T_Detection'));

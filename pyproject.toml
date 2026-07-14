@@ -54,6 +54,13 @@ select = ["E", "F", "I", "N", "UP", "B", "SIM", "NPY", "RUF"]
 # diffed against the source (PORTING-PLAN.md D3). N806 = non-lowercase locals.
 "src/ecgdeli/_matlab/**" = ["N801", "N802", "N803", "N806"]
 
+# The golden tooling and the parity tests read MATLAB's OWN dumped variables --
+# `Dx`, `Bound_A`, `R_type`, `WB`, `H`. Renaming them to snake_case would break the
+# one property that makes a checkpoint bisect cheap: the name in the test is the
+# name in the .m file.
+"tools/matlab/tally_stage4.py" = ["N803", "N806"]
+"tests/test_qrs_detection.py" = ["N803", "N806"]
+
 # ---------------------------------------------------------------- mypy
 [tool.mypy]
 strict = true

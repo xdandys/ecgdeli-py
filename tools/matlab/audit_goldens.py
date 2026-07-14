@@ -27,6 +27,7 @@ EXPECTED_SILENT = {
     "QRS_Detection@exit_flat",
     "QRS_Detection@exit_no_qrs",
     "QRS_Detection@exit_too_few",
+    "Check_R_Peaks_Multi@exit_too_few",
     "P_Detection@exit_too_many_args",
 }
 

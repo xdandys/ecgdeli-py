@@ -1,6 +1,6 @@
 # ECGdeli → Python: Staged Porting Plan
 
-**Status:** in progress — Stages 0–3 complete (see §0 Progress log)
+**Status:** in progress — Stages 0–4 complete (see §0 Progress log). The Tier-2 deep golden sweep is **banked** (219 records, 58k checkpoints), so Stages 5–8 have their ground truth on disk regardless of the licence deadline.
 **Target:** `ecgdeli-py` — a faithful, numerically validated Python port of [ECGdeli](https://github.com/KIT-IBT/ECGdeli) (KIT-IBT), MATLAB ECG delineation toolbox.
 **Source of truth:** `porting/original/` (git submodule), ~4,800 LOC of MATLAB across 26 files.
 
@@ -21,7 +21,7 @@ Also update, in the same pass:
 | **1** — `compat.py` ★ | ✅ **DONE** | 2026-07-13 | `bd11907` | Gate green: `make ci` (ruff, `mypy --strict`, 109 tests). All **16** banked primitives implemented and golden-tested — the plan's 13 plus `mpadarray`, `mpca_mahal`, `msmooth`/`mpchip`, so Stages 2/8/11 need no compat detour. Surfaced errata **E6** (`decimate` phase offset) and **E7** (`filtfilt` trailing-zero strip) — both would have silently corrupted the port. Closed 11 golden gaps while the licence lives, incl. **`findpeaks`-with-options** (the un-retired twin of the `designfilt` risk). The Stage-1 lint gate is live and self-tested. |
 | **2** — `filtering/` | ✅ **DONE** | 2026-07-13 | `fbb39bf` | Gate green: all six functions × 3 branches × fs ∈ {250, 257, 360, 500, 1000} × **12 leads**, worst residual **7.0e-13** — inside the standard tolerance, so **no deviation needed**. Found **B29** (ECGdeli has no smooth high-pass), **E9** (`zpk2sos` ≠ `zp2sos` for the low-pass), **E10** (a `compat.mhist` bug that Stage 1's goldens structurally could not see), and a **defect in the Stage-0 goldens themselves** (`y ≠ f(x)` — a correct port failed them). Goldens repaired and re-banked while the licence lives, now 42 arrays/rate incl. the `overlap=1`, dead-lead, row-vector, Nyquist-clamp and SOS branches. |
 | **3** — FPT model + adapter + pure helpers ★ | ✅ **DONE** | 2026-07-14 | `4aac3cd` | Gate green: `make ci` (ruff, `mypy --strict`, **299** tests). `fpt.py`, the four helpers, and the first two `fixed`-mode branches in the codebase (**B3**, **B6**). **The stage's own gate was wrong — see E14:** the round-trip test cannot catch the `−1` bug, and *this was demonstrated, not argued* (under a naive `−1` adapter the round-trip stays **green** while `test_missing_cells_are_not_usable_indices` goes red). Proved **B6 is inverted** rather than "appears inverted", with an adversarial golden where MATLAB deletes the real beat and keeps the artefact. Found **B30**, **B31**, and errata **E12–E18** — including **E18**: the `NaN` sentinel §4.1 is built around is *unreachable* from ECGdeli's own pipeline (0 of 218 corpus records). Banked 20 new goldens while the licence lives, incl. the 7 records that actually reach `Check_Small_RR`'s loop. |
-| **4** — `QRS_Detection` + `Check_R_Peaks_Multi` ★ | ⬜ not started | — | — | — |
+| **4** — `QRS_Detection` + `Check_R_Peaks_Multi` ★ | ✅ **DONE** | 2026-07-14 | `_pending_` | Gate green: R peaks (and all of cols 4–8) **exactly** equal MATLAB's on **all 218 corpus records × 12 leads** at fs ∈ {250, 257, 360, 500, 1000}, plus 5 committed Tier-1 records. `make ci` (ruff, `mypy --strict`, **377** tests) and **453** Tier-2 tests. The port was exact on the first run; the whole stage went into proving the goldens could *see* the bugs — and three could not. **Fixed the two deadline-bound golden runs, which had never executed (E20), and ran the full deep sweep: 58k checkpoints, 10 GB.** `Check_R_Peaks_Multi` had **zero** ground truth before this stage. Found **B32**, **B33**, errata **E19–E21**, and — the headline — that **the FPT gate is structurally blind to `mdecimate` and `mstd`**; only the checkpoints pin them. |
 | **5** — `Sync_Beats` + `Sync_Channels` + QRS end-to-end | ⬜ not started | — | — | — |
 | **6** — `Remove_PQRS` / `Remove_QRST` / `Remove_QRS_single` | ⬜ not started | — | — | — |
 | **7** — `T_Detection` ★ | ⬜ not started | — | — | — |
@@ -37,10 +37,15 @@ Independent of stage order, and the only thing here that can **permanently** cos
 
 | Item | Deadline | Status |
 |---|---|---|
-| `make goldens-deep` — full checkpoint dumps (§5) | **2026-08-03** (MATLAB trial expiry) | ⬜ **outstanding** — multi-hour run |
-| `make goldens-broad` — Tier-2 sweep across all eight databases (§6.1) | **2026-08-03** | ⬜ **outstanding** — multi-hour run |
+| `make goldens-deep` — full checkpoint dumps (§5) | **2026-08-03** (MATLAB trial expiry) | ✅ **DONE** (2026-07-14, Stage 4) — 219 records × 12 leads, **57,923 files / 10 GB**, zero errors. Covers `QRS_Detection`, `Check_R_Peaks_Multi`, `T_Detection` and `P_Detection` checkpoints, so **Stages 6–8 already have their ground truth on disk.** |
+| `make goldens-broad` — Tier-3 sweep across all eight databases (§6.1) | **2026-08-03** | ⬜ **outstanding** — but now *runnable*; the manifest bug that made it throw is fixed (E20). |
 
 After 2026-08-03 nothing in `tools/matlab/` can be re-run. Any stage still lacking its golden on that date loses it for good.
+
+> **Both of these had never run.** They passed `tools/corpus.toml` where `gen_goldens.m`
+> `jsondecode`s `data/manifest.json`, and threw on contact — see **E20**. The table above
+> called them "outstanding" for two stages while they were, in fact, *unrunnable*. The deep
+> run is now banked; the broad run is one `make` away.
 
 ---
 
@@ -392,21 +397,99 @@ stage's most important finding.
 
 ---
 
-### Stage 4 — `QRS_Detection` + `Check_R_Peaks_Multi` ★
+### Stage 4 — `QRS_Detection` + `Check_R_Peaks_Multi` ★ ✅ DONE (2026-07-14)
 The first big one. Full algorithm in §8.
 
-The two functions share ~90% of the Q/R/S selection logic (`QRS_Detection.m:295-448` ≈ `Check_R_Peaks_Multi.m`). **Factor the shared selection loop into one function parameterized by `(WB, donoff)`** — they genuinely differ there (25 ms vs 20 ms; `round(0.05*fs)` vs `ceil(50e-3*fs)`). This is the single biggest code-quality win in the port.
+**Delivered:** `_matlab/processing/_shared.py` (the shared selection block),
+`qrs_detection.py`, `check_r_peaks_multi.py`, four new `fixed`-mode branches (B4, B5, B7,
+B26), `tools/matlab/gen_stage4_goldens.m`, `tools/matlab/tally_stage4.py`, and — finally —
+**the deadline-bound Tier-2 corpus sweep, all 218 records × 12 leads, which had never run.**
 
-Watch for: **B4** (`QRS_region` built from the *untrimmed* `R_Synced`, then indexed with trimmed row numbers), **B7** (`rms_Dx_base` never preallocated → signals < 4 s throw "Undefined variable"), **B9** (`cell(3)` builds a 3×3 cell array, works only by accident).
+**The shared block is *one line* wide, not 10%.** `QRS_Detection.m:297-448` and
+`Check_R_Peaks_Multi.m:106-257` are a **verbatim copy**, diffed token by token, and the only
+line that differs inside them is `donoff` (**B26**: 25 ms vs 20 ms, both comments saying 20).
+The plan's second claimed difference — `WB` as `round(0.05*fs)` vs `ceil(50e-3*fs)` — is real
+in the source and a **no-op at every corpus rate** (both give 13/13/18/25/50 at
+250/257/360/500/1000). It is transliterated and deliberately **not** tested, because a test
+built around it cannot fail.
 
-**Gate:** R-peak sample indices **exactly** equal MATLAB's on all 12 leads at fs ∈ {250, 360, 500, 1000}. Bisect using the `Dx` / `Bound_A,B` / `R_Cell` checkpoints.
+**The factoring detail that matters:** `select_qrs_peaks` takes `R_Synced` and `QRS_region` as
+**independent arguments of possibly different lengths**. That is what keeps **B4** expressible.
+Fuse them — derive the window from the beat, the obvious API — and the bug is silently fixed
+and the parity gate is gone.
 
-> **Reference values — corrected 2026-07-13 (see Errata E1).** Measured on MATLAB R2026a, demo chain `raw → HP/LP(1,40) → Notch(50,1) → Isoline`, lead 1 of the bundled record. **The gate must name which table it asserts**: the two differ by one sample on most beats, because `Sync_Beats` votes across channels.
+**Gate — green.** R-peak sample indices **exactly** equal MATLAB's on all 12 leads, at fs ∈
+{250, 257, 360, 500, 1000}, on **all 218 corpus records** (Tier 2) and the five committed
+Tier-1 records. All five FPT columns (4–8), not just column 6. First pass, no bisection
+needed — Stages 1–3 had already absorbed every landmine.
+
+> **Reference values — corrected 2026-07-13 (see Errata E1), re-confirmed by the port.**
+> Demo chain `raw → HP/LP(1,40) → Notch(50,1) → Isoline`, lead 1 of the bundled record.
+> **The gate names which table it asserts** — the two differ by one sample on most beats,
+> because `Sync_Beats` votes across channels, and `FPT_MultiChannel` is **Stage 5's** gate.
 >
 > | Table | Beats | First 8 R peaks (1-based) |
 > |---|---|---|
 > | `QRS_Detection` direct ≡ pipeline `FPT_Cell{1}` | 197 | `[457 1039 1621 2199 2773 3346 3915 4481]` |
 > | `FPT_MultiChannel` | 197 | `[457 1040 1622 2200 2774 3347 3916 4483]` |
+
+**What the stage found:**
+
+- **E20 — the two deadline-bound golden runs had never executed.** `make goldens-deep` and
+  `make goldens-broad` passed `tools/corpus.toml` where `gen_goldens.m` `jsondecode`s
+  `data/manifest.json`. Both threw on contact. The §0 table called them "outstanding"; they
+  were *unrunnable*, and the single deep golden on disk had been made by hand. **A
+  deadline-bound target nobody has executed is not a plan, it is an assumption.**
+- **`Check_R_Peaks_Multi` had zero ground truth of any kind** — no checkpoint site, no golden,
+  not one byte. It would have been validated entirely by proxy through the twin it shares 150
+  lines with. It now has four checkpoint sites, five input-FPT goldens, and Tier-2 coverage at
+  every rate.
+- **B33 — the ±WB template window is unclamped**, and the *two fixtures written to prove it
+  did not reach it.* `Ind_QRS_normal` is trimmed by `(2:end-1)`, and since the survivor list is
+  sorted, that always drops beat 2 and beat *nR−1* — so the template can only ever read beats
+  3…nR−2, and moving an edge beat does nothing. Reaching it needs an *interior* beat at an
+  edge: reuse an FPT after cropping the signal, and it throws. **A hypothesised crash path is
+  not a crash path until MATLAB has been made to take it.**
+- **B32 — fewer than 5 beats gives an all-NaN template**, hence `R_type = NaN`, hence
+  `if R_type>=0` is false, hence every biphasic beat silently takes the **negative** arm. Live
+  on a committed snippet (`mitdb__106` has a 4-beat FPT). Replicated, not fixed: `:323` already
+  has an `isempty` guard the author chose not to extend, so a fix would be an invention.
+- **E19 — B7 throws at `:186`, not `:156`**, and `B7_short_signal.npz` had said so since Stage
+  0. The third time a banked golden already held the answer to a question the register got
+  wrong (cf. E13).
+- **`rms_Dx_base` is stateful across the three repetitions** — never cleared, while `NR_vec`
+  beside it is. The obvious refactor (hoist the loop body) repairs it invisibly, and the one
+  deep golden that existed **could not see it**: `example10s`'s `Tl` *shrinks*, so the stale
+  path never fires. `tally_stage4.py` answers "does any record reach it" from MATLAB's own
+  checkpoints, and commits the answer.
+- **B3 is reachable *through* `QRS_Detection`** (a linear ramp yields no region → nothing
+  clears the vote → `Sync_R_Peaks.m:123` dies). Stage 3 pinned B3 by calling the helper
+  directly; nothing had pinned it where a user would actually meet it.
+
+- **E21 ★★ — the FPT gate is blind to `mdecimate` and `mstd`.** Sabotage either into its naive
+  NumPy spelling and the FPT stays **bit-identical on every record**. `Dx` is normalised by
+  `std(Dx)` and every threshold after it is a quantile *of `Dx`*, so the sweep is
+  scale-invariant; and the wavelet stage only produces a **seed**, which
+  `select_qrs_peaks` then refines against the original signal within ±100 ms — absorbing a
+  one-sample decimation phase error whole. **A Stage-4 gate built only on the committed FPT
+  goldens would have passed a port carrying E6's decimate bug.** The `@dx_ready` checkpoint is
+  what pins them, and it exists only because E20 was fixed first.
+- **B32 is not a "fewer than 5 beats" bug** — the synthetic fixture said it was, and was wrong.
+  `Ind_QRS_normal` is also empty when the Poincaré test rejects all but two beats, which an
+  *irregular rhythm* does with a full complement of them. The real fixture (EDB e0108 lead 2)
+  has **9 beats and a NaN template**.
+- **`'peaksQRS'` is indistinguishable from the default path on a clean lead.** On lead 1 the two
+  return identical tables, so a test written there would pass against a port that never
+  implemented the branch. It separates on **aVR**.
+
+**The lesson worth carrying into Stage 5+:** *the fixtures are the weakest link, not the code.*
+The port was exact on the first run, on all 218 records. Every hour of this stage went into
+proving the goldens could **see** the bugs — and four could not, until they were rebuilt.
+
+**And the sharper one, E21:** *"the gate is exact on the final output" does not imply "the gate
+constrains the code that produced it."* Any algorithm with a refinement stage launders the
+errors upstream of it. `T_Detection` and `P_Detection` both have one — so Stages 7 and 8 must
+gate on their **checkpoints**, not only on the FPT they emit.
 
 ---
 
@@ -591,6 +674,10 @@ Found while building the Stage-0 harness; each verified against MATLAB R2026a on
 | **E15** | **Stage 3's gate item 3 asserts a modelling error.** It asks that columns "1–3 and 9–**13**" report as missing on a QRS-only FPT. Column 13 is the **class label**, not a fiducial point: its `0` is a *value*, not an absent detection, and it is `0` in every FPT ECGdeli produces — including a full PQRST one. Corrected to 1–3 and 9–**12**. `fpt.py` keeps the class column in a separate field of different shape and dtype, so the wrong assertion cannot even be written. |
 | **E16** | **`NaN` reaches column 9, not just 10 and 12.** `T_Detection.m:524` guards with `all(FPT(:,10)~=0)`, and `NaN ~= 0` is **true** in MATLAB — so a NaN T-onset passes the guard and `:526` propagates it into the J point. Any validation keyed to "NaN is legal only in columns 10 and 12" would reject genuine MATLAB output. (Moot in practice — see E18 — but the model must not encode the false constraint.) |
 | **E17** ★ | **The committed goldens structurally cannot see the bug Stage 3 ports.** All 12 snippet FPTs have a minimum RR of **256 ms**, so `Check_Small_RR`'s `while ~isempty(RR250pos)` loop **never executes on any of them** — and **B6 lives inside that loop**. A golden set built from them would pass against a port that omitted the loop entirely. A corpus sweep found **7 of 218 records that do reach it** (mitdb 106/107/200/203, qtdb sel49/102/104) — so real-data coverage was available all along, and `corpus.toml` had *predicted* it: mitdb/106's entry reads "frequent PVCs → Check_Small_RR". Generalises: **"we have goldens for f" and "our goldens exercise f's interesting branch" are different claims**, and only the second one is worth anything. `test_the_check_small_rr_goldens_actually_enter_the_loop` now asserts the difference. |
+| **E19** | **B7's line number is wrong, and — for the third time — the crash golden already said so.** The register blames `QRS_Detection.m:156`, the missing `rms_Dx_base` preallocation. The **throw** is at **`:186`** (`rms_Dx = threshold(H)*rms_Dx_base`), the first *use*, thirty lines below and inside the `H` loop. `tests/goldens/crash/B7_short_signal.npz` has carried `stack_line = 186` since Stage 0 and nobody read it — precisely the E13 pattern, precisely the E17 lesson. A port that raises at loop entry produces a stack that does not correspond to MATLAB's. |
+| **E20** ★ | **`make goldens-deep` and `make goldens-broad` had never run.** Both passed `tools/corpus.toml` as `gen_goldens`'s `MANIFEST` argument, but `gen_goldens.m:39` does `jsondecode(fileread(...))` and its own docstring names `data/manifest.json` — the *resolved* manifest that `fetch_corpus.py` writes. The TOML made both targets **throw on contact**. So the two **deadline-bound** items in §0 — the only things in this project that can be lost permanently — were not merely "outstanding", they were *unrunnable*, and the one-record deep golden on disk (`example10s`) had been produced by hand from an ad-hoc manifest. Fixed in Stage 4; the full 218-record sweep now runs clean. **The lesson is the same one as E17, one level up: a deadline-bound target nobody has executed is not a plan, it is an assumption.** |
+| **E21** ★★ | **The FPT parity gate is structurally blind to two compat primitives, and §7's Stage-4 gate did not know it.** The stage's gate is "R-peak sample indices exactly equal MATLAB's". Measured across all five rates: sabotaging **`mdecimate`** into the naive `y[::r]`, or **`mstd`** into `ddof=0`, leaves the FPT **bit-identical on every record**. Neither is luck. `Dx` is divided by `std(Dx)` and every threshold after it is a *quantile of `Dx`* — so the sweep is **scale-invariant** and `ddof` cannot reach the output at all. And the wavelet sweep only produces a **seed**: `select_qrs_peaks` re-derives R/Q/S from the *original* signal's extrema within ±100 ms, which absorbs a one-sample decimation phase error whole — while at 500 Hz `r == 1` and at 250/257/360 Hz nothing decimates. **So a Stage-4 gate built only on the committed FPT goldens passes a port carrying E6's decimate bug.** What pins those two is the `@dx_ready` checkpoint, which exists only because E20 was fixed and the deep sweep ran. **Generalises, and it is the sharpest form of the E17 lesson yet: "the gate is exact on the final output" does not imply "the gate constrains the code that produced it."** An algorithm with a refinement stage launders errors in everything upstream of it — and T_Detection and P_Detection both have one. |
+| **E22** | **`MANIFEST.json` recorded a SHA-256 for every *gitignored* golden.** Invisible while the deep tree held one record (388 entries, 88 KB). The first real corpus sweep made it **57,993 entries and 14.3 MB** — a committed file that was, by a wide margin, the single biggest contributor to the `make check-size` budget it exists to help police, and which failed CI. It was also meaningless: the Tier-2 tree is gitignored and regenerated per machine, so pinning hashes for its 58,000 files in a *committed* file records nothing anyone can verify. The manifest now covers only what is in git (70 files, 14 KB), plus a one-line summary of the local tier. |
 | **E18** ★ | **§4.1's `NaN` sentinel is unreachable from ECGdeli's own pipeline.** §4.1 justifies the three-state FPT model partly on `T_Detection` leaving `NaN` behind for "beats whose refinement window overran". It never does. Reading `T_Detection.m:397-515`, the assignment is **total**: the `:419` guard (`L_width<2 \|\| R_width<2 \|\| overrun`) — i.e. *precisely the overrun case* — writes a 75 ms fallback into **both** vectors, and the TON (`:463-486`) and TOFF (`:495-513`) cascades each terminate in an unconditional `else`. The `nan(...)` initialisation at `:393-394` is defensive and never survives. **Confirmed empirically: 0 of 218 corpus records produce a NaN FPT cell**, and every committed FPT golden is `uint16`, which structurally cannot carry one. The three-state model is kept regardless — it costs nothing, the source clearly intends it, and an FPT can arrive from a user or another toolbox — but the `FAILED` state is validated by synthetic tables only, and **no golden can ever validate it**, because the pipeline cannot produce it. The `0` sentinel, which is what actually causes the `−1` bug, is real and abundant. |
 
 ## 11. Sequencing summary

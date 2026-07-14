@@ -65,27 +65,41 @@ instrument-inert: instrument ## G-instr-2: pristine / instr-off / instr-on give 
 	$(PY) tools/matlab/verify_inertness.py
 
 # ---------------------------------------------------------------- goldens
+# gen_goldens takes the RESOLVED manifest -- data/manifest.json, which
+# fetch_corpus.py writes and which names a .mat per record. It is NOT
+# tools/corpus.toml: that is the hand-written *spec*, and gen_goldens.m:39
+# jsondecode()s its argument, so passing the TOML made both deadline-bound
+# targets throw on contact. They had therefore never run against the corpus.
+# See PORTING-PLAN E20.
+MANIFEST := data/manifest.json
+
 .PHONY: goldens
-goldens: instrument-verify ## Tier-1 + compat + FIR taps + crash paths + filtering (minutes of MATLAB)
+goldens: instrument-verify ## Tier-1 + compat + FIR taps + crash paths + filtering + stage 4 (minutes of MATLAB)
 	$(MATLAB) -batch "addpath('tools/matlab'); gen_compat_goldens"
 	$(MATLAB) -batch "addpath('tools/matlab'); gen_crash_goldens"
 	$(MATLAB) -batch "addpath('tools/matlab'); gen_filter_goldens"
 	$(MATLAB) -batch "addpath('tools/matlab'); gen_stage3_goldens"
+	$(MATLAB) -batch "addpath('tools/matlab'); gen_stage4_goldens"
 	$(MAKE) mat2npz
 
 .PHONY: goldens-deep
 goldens-deep: instrument ## Tier-2: full instrumented checkpoints on the curated corpus (hours)
-	$(MATLAB) -batch "addpath('tools/matlab'); gen_goldens('instr','tools/corpus.toml','$(MATDIR)/deep')"
+	$(MATLAB) -batch "addpath('tools/matlab'); gen_goldens('instr','$(MANIFEST)','$(MATDIR)/deep')"
 	$(MAKE) mat2npz
 
 .PHONY: goldens-broad
 goldens-broad: instrument ## Tier-3: FPT-only parity sweep on the pristine tree (sharded, resumable)
-	$(MATLAB) -batch "addpath('tools/matlab'); gen_goldens('pristine','tools/corpus.toml','$(MATDIR)/broad')"
+	$(MATLAB) -batch "addpath('tools/matlab'); gen_goldens('pristine','$(MANIFEST)','$(MATDIR)/broad')"
 	$(MAKE) mat2npz
 
 .PHONY: goldens-audit
 goldens-audit: ## Assert every tag in checkpoints.toml fired at least once
 	$(PY) tools/matlab/audit_goldens.py
+
+.PHONY: stage4-coverage
+stage4-coverage: ## Tally which Stage-4 branches the deep sweep actually reached, and commit it
+	$(PY) tools/matlab/tally_stage4.py
+	$(PY) tools/matlab/mat2npz.py $(MATDIR) stage4
 
 .PHONY: mat2npz
 mat2npz: ## Convert build/mat/**.mat -> compressed .npz + MANIFEST.json
