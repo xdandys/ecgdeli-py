@@ -58,6 +58,9 @@ __all__ = [
     "mfindpeaks",
     "mhist",
     "mink",
+    "mlinspace",
+    "mmax2",
+    "mmin2",
     "mnanmean",
     "mpadarray",
     "mpca_mahal",
@@ -170,6 +173,77 @@ def mround(x: npt.ArrayLike) -> Any:
     ties = np.abs(v - truncated) == 0.5
     out: F64 = np.where(ties, truncated + np.copysign(1.0, v), np.round(v))
     return float(out) if out.ndim == 0 else out
+
+
+def mlinspace(start: float, stop: float, num: float) -> F64:
+    """MATLAB ``linspace``: a **non-positive** count yields an empty vector, not an error.
+
+    ``linspace(-6, 6, -25)`` is ``1x0`` in MATLAB. ``np.linspace(-6, 6, -25)`` raises
+    ``ValueError: Number of samples, -25, must be non-negative``.
+
+    That is not a hypothetical. ``Remove_QRST.m:117`` builds its sigmoid over
+    ``1 + Remove_R + Remove_L`` samples, and ``Remove_R = round(RRint(i) * perc)`` goes
+    **negative** whenever the R column steps backwards -- which a hand-built or mis-synced
+    FPT does. MATLAB then writes an empty ramp into an empty slice: a silent no-op, and the
+    beat is simply not blanked. Measured on golden ``synth__qrs_single__left_clip``, where
+    ``Remove_QRST`` is handed a non-monotone table and returns cleanly with ``num == -25``.
+
+    **This is about the count, not the values.** The samples themselves stay NumPy's:
+    MATLAB's ``linspace.m`` computes ``d1 + (0:n-1).*(d2-d1)/(n-1)`` and NumPy computes
+    ``start + k*step``, which disagree in the last bit -- but replicating *that* does not
+    buy bit-exactness either (the residual is ``exp``, not ``linspace``), so it is
+    deliberately not attempted. See erratum E29.
+    """
+    n = int(num)
+    if n <= 0:
+        return np.zeros(0, dtype=np.float64)
+    out: F64 = np.linspace(float(start), float(stop), n)
+    return out
+
+
+def mmin2(a: float, b: float) -> float:
+    """MATLAB two-argument ``min``: NaN is **omitted**, not propagated.
+
+    ``min(NaN, 5)`` is ``5`` in MATLAB and ``nan`` in NumPy. Python's builtin ``min`` is
+    worse than either -- it is *order-dependent* with NaN (``min(nan, 5)`` is ``nan`` but
+    ``min(5, nan)`` is ``5``), so the naive translation is right half the time and there is
+    no way to tell which half from reading it.
+
+    ``Remove_QRST.m:49,50,81,82`` each wrap ``min(...)`` around a ``median(...)`` that
+    *looks* like it can be NaN, which is why this exists.
+
+    **It is currently inert, and that was measured rather than assumed.** Both NaN sources
+    turn out to be closed: ``median(diff(FPT(:,6)))`` is NaN only for a **one-beat** FPT, and
+    B41 throws at ``:60`` before the value can escape; and the fallback's
+    ``median(X(index,2))`` is never empty, because both arms of ``:75-79`` yield a mask
+    containing at least the rows that survived the loop. Sabotaging this function into
+    ``np.minimum`` leaves **all 1849 corpus lead-records green** (PARITY, Stage 6 Gate C).
+
+    Kept anyway: it is correct, it is four lines, its MATLAB golden is banked and cannot be
+    re-made after 2026-08-03, and `Remove_QRST` is a public function that will accept an FPT
+    from anywhere. But it is documented as inert rather than sold as a gate -- *a compat
+    primitive added on a hypothesis the code then refutes is still worth banking; it is not
+    worth believing in.*
+
+    Measured against MATLAB R2026a (golden ``stage6/matlab_semantics``):
+    ``min(NaN,5) == min(5,NaN) == max(NaN,5) == max(5,NaN) == 5``.
+    """
+    x, y = float(a), float(b)
+    if np.isnan(x):
+        return y
+    if np.isnan(y):
+        return x
+    return x if x < y else y
+
+
+def mmax2(a: float, b: float) -> float:
+    """MATLAB two-argument ``max``: NaN is **omitted**. See :func:`mmin2`."""
+    x, y = float(a), float(b)
+    if np.isnan(x):
+        return y
+    if np.isnan(y):
+        return x
+    return x if x > y else y
 
 
 @overload

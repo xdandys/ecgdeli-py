@@ -49,7 +49,7 @@ committed under `tests/goldens/crash/`.
 | B5 | `QRS_Detection.m:278` | Tests `R_Synced(1)+WB` where `R_Synced(end)` is meant, then keeps the tail. | **fixed** |
 | B6 | `Check_Small_RR.m:59` | The `d1 > d2` roughness comparison **is inverted** — it removes the beat whose removal leaves the *rougher* rhythm. **Line corrected from :57 (E12)** (:57 merely defines `d1`), and the verdict upgraded from "appears inverted" to proven — see below. `fixed` inverts the comparison. | **fixed** |
 | B7 | `QRS_Detection.m:156` (declared) → **`:186` (throws)** | `rms_Dx_base` is never preallocated; for a signal under 4 s, `n2 = -1`, `~n2` is **false** (any non-zero is truthy), so the per-block `else` is taken — and its loop header `for i=1:n2+1` is `for i=1:0` and never runs. **Line corrected (E19):** the throw is at **`:186`** (`rms_Dx = threshold(H)*rms_Dx_base`), the *first use*, thirty lines below the missing declaration. `tests/goldens/crash/B7_short_signal.npz` has carried `stack_line = 186` since Stage 0. **Measured: `MATLAB:UndefinedFunction` at `QRS_Detection:186`.** `fixed` sets `n2 = 0`, routing a short signal into the whole-signal branch that already exists three lines away for exactly this case. | **fixed** |
-| B7b | `Remove_QRS_single.m:99` | **Register entry corrected — see below.** The missing `i < size(FPT,1)` guard is real, but reaching it needs `FPT(i,6) == 0`, not merely a single-beat FPT. | open |
+| B7b | `Remove_QRS_single.m:99` | The missing `i < size(FPT,1)` guard is real — branch 3 (`:117`) guards the **identical** expression, so the sibling twelve lines down *is* the specification. It has **two doors, and E4 found only one** (see Stage 6 findings). Door 1 (`i == 1`): `Remove_L = round(R/6)`, so `R - Remove_L < 1` iff `R == 0` — the column-6 sentinel. Door 2 (`i > 1`): `Remove_L = FPT(i-1,6) - FPT(i-1,4)`, so a **0 in column 4** plus a backwards step in the R column reaches it with **no sentinel in column 6 at all**. Both measured: `MATLAB:badsubscript` at **`:99`** (`stage6/b7b`). `fixed` borrows branch 3's guard. | **fixed** |
 | B8 | `Create_Template.m:55` | `if isempty(varargin), varargin='ECG'; end` makes `varargin` a char array; the next `varargin{1}` throws. **The documented default call cannot run.** Also holds the repo's only `randn` (`:136`), on an early-return warning path. | open |
 | B9 | `T_Detection.m:226,239` | The MP/SP loop indexes `TPOS_vector(i)` / `FPT(i,·)` with the **loop counter** instead of `Ind_QRS_normal(i)` → the carefully-computed "rhythmically normal beats" selection is silently discarded. (`QRS_Detection` does the same thing *correctly*, which proves the intent.) Same bug at `Check_T_Wave.m:131`. | open |
 | B10 | `QRS_Detection.m:245` | `cell(3)` creates a **3×3** cell array, not 3×1. Works only by accident of linear indexing. | replicated |
@@ -81,6 +81,187 @@ committed under `tests/goldens/crash/`.
 | **B37** | `Sync_Beats.m:168` | **NEW (Stage 5).** `FPT_Synced(:,1:12)=M(ind,1:12)` permutes columns 1–12 and leaves **column 13 in `M`'s original, unsorted order**. Same copy-paste lineage as B2. **It cannot bite in `Sync_Beats`**, because `:142` hard-codes column 13 to `0` and permuting a column of zeros is the identity — so this is not a missing fixture, it is an impossibility, and `test_column_13_is_always_zero` pins the *reason*. The only function that ever writes a class is `Sync_Channels`, which cannot run (B1). Latent forever, unless someone completes `Sync_Class`. | **dead** |
 | **B32** | `QRS_Detection.m:323-328` / `Check_R_Peaks_Multi.m:132-137` | **NEW (Stage 4).** `Ind_QRS_normal` is empty for **any record with fewer than 5 beats** — `find(index)` yields at most N−2 entries, `+1`, and then `(2:end-1)` needs three of them to survive. MATLAB then walks off a cliff, quietly: `quantile([])` is NaN → the IQR mask is all-false → `QRS_Matrix_selected` is empty → `:324` takes the `mean(QRS_Matrix, 2)` fallback **of a (2·WB+1, 0) matrix**, which is a column of NaN → `R_type = sign(NaN) = NaN` → `if R_type>=0` at `:352` is **false** → every biphasic beat silently takes the **negative** arm, whatever the lead's actual polarity. Same class as B23. Not exotic: the committed snippet `snippets_fpt/mitdb__106.npz` carries a **4-beat** FPT. **No fix behind the flag** — see below. | replicated |
 | **B33** | `Check_R_Peaks_Multi.m:124` / `QRS_Detection.m:315` | **NEW (Stage 4).** The ±WB template window `signal(R−WB : R+WB)` is **not bounds-checked**. In `QRS_Detection` the head is protected by the `:274-277` trim and the tail *only* by B5 — which tests the wrong end and therefore never fires. `Check_R_Peaks_Multi` clamps **neither** end and takes a **caller-supplied** FPT, so it is genuinely reachable. **Measured: throws `MATLAB:badsubscript` at `Check_R_Peaks_Multi:124`**, in both directions (see the probe table). | replicated |
+| **B38** | `Remove_QRS_single.m:106,120` / `Remove_PQRS.m:99` | **NEW (Stage 6).** All three blanking functions write `size(replaced_signal,1)` as the right-clip interval end, and `:48`/`:50` accept a **row** vector (`isvector`, with no transpose). For a row, `size(·,1)` is **1** — an interval that ends thousands of samples before it starts. **The same defect presents in three different ways, which is what makes it worth an entry:** `Remove_PQRS` never reaches it (its own baseline block feeds `pchip` a 1-row array and throws `MATLAB:chckxy:NotEnoughPts` from `ECG_Baseline_Removal.m:92`); `Remove_QRST` never reaches it either (its first window write dies with `MATLAB:subsassigndimmismatch` at `:115`); and **`Remove_QRS_single` — the one whose baseline block is commented out — survives and returns the corrupt table.** Measured: `intervalSigmoid(4,:) == [9930, 1]`. `fixed` writes the true length. | **fixed** |
+| **B39** | `Remove_QRST.m:70,80,86` | **NEW (Stage 6).** `Preselected_Beats_Index` is assigned at `:70` and `:80` and **never read** — except through `length(...)` in the `:74` test. The comments at `:47-55` describe selecting beats "to create a template"; `TemplateLength = L` and **no template is ever built**. Consequence, measured: on **549 of the 1849** corpus leads the fallback at `:74` does not fire, and the entire Poincaré block `:56-84` therefore has **no effect whatsoever** — `L1`/`L2` keep the values `:49-50` gave them. Its only channel to the output is `L2`, and only from inside the fallback. Transliterated; nothing to fix (it is vestigial, not wrong). | replicated |
+| **B40** | `Remove_QRST.m:43` | **NEW (Stage 6).** No `isa(signal,'double')` cast and no `isvector` check — **both siblings have both**. `P_Detection.m:93-95` can hand it a **`single`** signal (it does so whenever the caller's signal was single), and the whole blanking then runs in single precision while `perc` stays double. Replicated — but **not bit-exactly**: MATLAB's mixed-precision rule (`single op double` → **single**, the double operand demoted) is the *opposite* of NumPy's (`float32 op float64` → `float64`), and demoting the ramp up front, which is MATLAB's documented behaviour, still leaves ~8% of the blanked samples one float32 ULP out. See the deviation table. | replicated |
+| **B41** | `Remove_QRST.m:60` | **NEW (Stage 6).** **A live crash path.** With fewer than **3** beats there are fewer than 2 RR intervals, so `:57`'s `X=[RR(1:end-1),RR(2:end)]` has **no second column**, and `:60`'s `mean(X(index,2))` throws `MATLAB:badsubscript` — *"Index in position 2 exceeds array bounds"*. Measured on both a 1-beat and a 2-beat FPT (`stage6/synth__qrst__one_beat`, `__two_beat`); 3 beats is the minimum that survives. This is not academic: **`P_Detection.m:98` calls `Remove_QRST` unguarded**, so any lead where `QRS_Detection` finds two beats or fewer takes P detection down with it — and short or noisy leads do exactly that. Replicated; no fix, because what `perc` *should* be for a rhythm with no rhythm is not something the source ever says. | replicated |
+
+---
+
+## Verified against MATLAB during Stage 6
+
+Executed on R2026a and committed under `tests/goldens/stage6/`. The scalar semantics are the
+cheapest and most irreplaceable arrays in the stage: six numbers that decide every
+degenerate-FPT branch, and after **2026-08-03** nobody can produce them.
+
+| Probe | MATLAB behaviour (measured) |
+|---|---|
+| `min(NaN, 5)`, `min(5, NaN)` | **`5`** — MATLAB **omits** NaN. NumPy propagates it; Python's builtin `min` is *order-dependent* with NaN. Hence `compat.mmin2`. |
+| `max(NaN, 5)`, `max(5, NaN)` | **`5`** — same rule. |
+| `median([])`, `std([])` | **`NaN`** |
+| `std(7)` — one element | **`0`** (NumPy's `ddof=1` gives NaN + a warning). Already handled by `compat.mvar`. |
+| `linspace(-6, 6, -25)` | **`1x0` empty** — *not* an error. NumPy raises. Hence `compat.mlinspace`; reached whenever `Remove_QRST`'s `Remove_R = round(RRint(i)*perc)` goes negative on a backwards R column. |
+| `Remove_QRST(sig, fs, FPT)` — 1- or 2-beat FPT | throws **`MATLAB:badsubscript` at `Remove_QRST:60`** (B41) |
+| `Remove_QRST(sig, fs, FPT)` — 3-beat FPT | **does not throw** — three is the minimum |
+| `Remove_QRS_single` — last row with `FPT(i,6) == 0` | throws **`MATLAB:badsubscript` at `:99`** (B7b, door 1 — E4's) |
+| `Remove_QRS_single` — last row, `FPT(i-1,4) == 0` and R stepping backwards | throws **`MATLAB:badsubscript` at `:99`** (B7b, **door 2 — the one E4 missed**; no sentinel in column 6 anywhere) |
+| `Remove_QRS_single` — a realistic single beat | **does not throw** (E4's negative control) |
+| `Remove_PQRS` — **row**-vector signal | throws **`MATLAB:chckxy:NotEnoughPts`** from `ECG_Baseline_Removal.m:92` (B38) |
+| `Remove_QRST` — **row**-vector signal | throws **`MATLAB:subsassigndimmismatch` at `:115`** (B38) |
+| `Remove_QRS_single` — **row**-vector signal | **does not throw**; returns `intervalSigmoid(4,:) == [9930, 1]` (B38 — the only sibling that lives to show the bug) |
+
+---
+
+## Stage 6 findings
+
+### ★★ E27 — `*1/sqrt(2)*` is a **division**, and the obvious spelling breaks 19 records
+
+Six MATLAB files carry this line byte-for-byte (`QRS_Detection.m:306`,
+`Check_R_Peaks_Multi.m:115`, `Remove_QRST.m:60`, `T_Detection.m:212`, `Check_T_Wave.m:124`,
+`Create_Template.m:102`):
+
+```matlab
+SCORE=(X-[mean(X(index,1))*ones(...),mean(X(index,2))*ones(...)])*1/sqrt(2)*[1,-1;1,1];
+```
+
+`*` and `/` share precedence in MATLAB and associate **left to right**, so this is
+`((X-MU) * 1) / sqrt(2) * M` — a **division** by `sqrt(2)`. Not a multiplication by the
+reciprocal. The two are algebraically identical and differ by **one ULP**.
+
+One ULP is decisive, because `Remove_QRST.m:78`'s fallback mask is an **inclusive**
+comparison — `SCORE(:,1) >= min(SCORE(index,1)) & SCORE(:,2) <= max(SCORE(index,2))` — and
+two different rows of `X` can be *mathematically identical* in `SCORE` (any two beats whose
+`RR_k − RR_k+1` agree). Under the divide they compare equal and the row is kept; under the
+multiply they differ in the last bit and the row is dropped. That changes
+`median(X(index,2))` → `L2` → the template length → **`perc`**, which sets every blanking
+window the function cuts.
+
+**Measured against the banked `ant` on all 1849 corpus lead-records:**
+
+| spelling | `perc` exact | worst error |
+|---|---|---|
+| `((X - mu) / sqrt(2)) @ M` | **1849 / 1849** | **0.0** |
+| `((X - mu) * (1/sqrt(2))) @ M` | 1830 / 1849 | **2.674e-03** |
+
+`_shared.py:130` already had the divide, by luck of transcription, with nothing recording
+why — so a future "simplification" would have been free to land. The line now lives in
+`_shared.poincare_score()`, with the measurement in its docstring, and
+`test_the_poincare_rotation_divides_by_sqrt2_and_does_not_multiply` refuses the rewrite.
+Stages 7 and 9 inherit the guarantee.
+
+**The generalisation:** *an operand order that looks algebraically free is not free when a
+downstream comparison is inclusive.* The `>=`/`<=` in the mask is what turns a 1-ULP
+perturbation into a 2.7e-03 one.
+
+### ★ E28 — the deep sweep gated one of these functions completely, one half-way, one not at all
+
+`PORTING-PLAN.md:3` claimed the banked sweep meant "Stages 6–8 already have their ground
+truth on disk". For Stage 6 that was two-thirds right, and the wrong third was recoverable:
+
+- **`Remove_QRST` — complete, and free.** `P_Detection.m:98` is its caller, and nothing
+  overwrites `replaced_signal` before `P_Detection@exit` fires. So its **input, both outputs
+  and the FPT it ran on all sit in one banked workspace**, 1849 times, and E11 holds by
+  construction. The Tier-2 gate for this function cost **zero MATLAB**.
+- **`Remove_PQRS` — output 1 was clobbered.** `T_Detection.m:65` returns it into `signal`,
+  and `:67`/`:72` overwrite it with the band-passed, baseline-subtracted version before any
+  checkpoint. Only `intervalSigmoid` survived. **But the input survived too**, so a
+  **composition gate** — push the port's `replaced_signal` through `ECG_High_Low_Filter` and
+  the two `ECG_Baseline_Removal` passes, all proved exact in Stage 2, and land on the banked
+  `signal` — gates output 1 indirectly on all 1849 leads, for free.
+- **`Remove_QRS_single` — nothing at all.** No caller ⇒ no checkpoint ⇒ not one byte. Its
+  third output, `intervalNotSigmoid`, had **never been observed by anything**. Bought from
+  MATLAB in this stage; it could not have been bought after 2026-08-03.
+
+**The generalisation:** *before declaring a stage ground-truth-less, ask what the banked
+checkpoints let you **compose**.* A return value a caller overwrites may still be pinned
+through a function you have already proved exact.
+
+### ★ The `intervalSigmoid` blindness — why the composition gate is not redundant
+
+`Remove_PQRS`'s output 2 was the **only** thing about it the 9.4 GB deep sweep ever banked.
+It is blind to the two biggest things the function does:
+
+| Sabotage of `Remove_PQRS` | composition gate | `intervalSigmoid` |
+|---|---|---|
+| sigmoid span `[-6,6]` → `[-7,7]` | **RED** | **0 leads — blind** |
+| delete the baseline block entirely | **RED** | **0 leads — blind** |
+
+A Stage-6 gate built on `intervalSigmoid` alone — which is what "the deep sweep already
+covers it" would have meant — passes a port that gets **both** wrong.
+`test_interval_sigmoid_cannot_see_the_sigmoid_or_the_baseline` asserts the blindness in both
+directions, so nobody deletes the gate that does the work believing the cheap one covers it.
+
+### Gate C — the sabotage matrix
+
+Every defect sabotaged in-tree, every gate re-run, the counts committed. Reproduce with
+`uv run python tools/matlab/sabotage_stage6.py`. Numbers are **lead-records that go red**.
+
+| Sabotage | QRST `sig_killed` (1849) | QRST `perc` (1849) | PQRS `intervalSigmoid` (1849) | PQRS `replaced` (1837) | composition (60) | SINGLE `replaced` (1837) |
+|---|---|---|---|---|---|---|
+| *none* (the port as shipped) | 0 | 0 | 0 | 0 | 0 | 0 |
+| **E27**: `/sqrt(2)` → `*(1/sqrt(2))` | **19** | **19** | 0 | 0 | 0 | 0 |
+| `mround` → `np.round` | **179** | **57** | **106** | **108** | **37** | **226** |
+| `mstd` → `ddof=0` | **137** | **137** | 0 | 0 | 0 | 0 |
+| QRST right-clip reads `FPT(i,6)` not `(i+1,6)` | **803** | **0** | 0 | 0 | 0 | 0 |
+| QRST left-clip `<= 1` → `< 1` | **4** | **0** | 0 | 0 | 0 | 0 |
+| QRST loop `1:N-1` → `1:N` | **1848** | 4† | 0 | 0 | 0 | 0 |
+| **PQRS sigmoid span `[-6,6]` → `[-7,7]`** | 0 | 0 | **0 — BLIND** | **1836** | **60** | 0 |
+| **PQRS baseline block deleted** | 0 | 0 | **0 — BLIND** | **1836** | **60** | 0 |
+| SINGLE sigmoid span `[-7,7]` → `[-6,6]` | 0 | 0 | 0 | 0 | 0 | **1836** |
+| `mmin2` → `np.minimum` (NaN-propagating) | **0** | **0** | 0 | 0 | 0 | 0 |
+
+† not a `perc` failure: four records *throw* under that sabotage and are counted red in both
+columns. `perc` itself is computed before the loop and cannot move.
+
+**Five things fall out of it, and three were not in the plan.**
+
+1. **`intervalSigmoid` is blind to the sigmoid span and to the entire baseline block** —
+   0 of 1849, both times. It was the *only* `Remove_PQRS` output the deep sweep banked. The
+   composition gate is what covers them, and it goes red on 60/60.
+
+2. **`perc` is blind to every window branch.** Break the right-clip test and 803 leads'
+   signals go wrong while `perc` stays bit-identical. So
+   `test_perc_is_bit_exact_on_every_corpus_lead`, strong as it is, constrains only the
+   Poincaré block — E21's lesson, one stage later, in a different function.
+
+3. **★ Stage 6 is the first gate in the project that can see `mstd`.** Stage 4 measured it as
+   *structurally blind* (E21): `Dx` is normalised by `std(Dx)` and every threshold after it is
+   a quantile **of `Dx`**, so the sweep is scale-invariant and `ddof` cannot reach the output.
+   Here `Thl1 = 2.5*std(D1)` and `Thl2 = 0.7*std(D2)` are **absolute** thresholds on the
+   Poincaré mask, so `ddof` changes which beats are selected → `L2` → `perc`. **137 of 1849
+   leads.** The primitive that no gate could constrain for two stages is now pinned.
+
+4. **★ `mmin2` is inert — 0 red, and it is *unreachable*, not merely unexercised.** The plan
+   introduced it because `Remove_QRST.m:49,50,81,82` wrap `min(...)` around a `median(...)`
+   that can be NaN. Both NaN sources turn out to be closed: `median(diff(FPT(:,6)))` is NaN
+   only for a **1-beat** FPT, and **B41 throws** before the value can escape; and the
+   fallback's `median(X(index,2))` is never empty, because both arms of `:75-79` produce a
+   mask containing at least the rows that survived the loop. So on **every path that
+   returns**, both arguments are finite. The primitive stays — it is correct, it is cheap,
+   its MATLAB golden is banked and irreplaceable, and a user-supplied FPT is not the only
+   possible future caller — but it is recorded here as **inert**, not as a gate. *A compat
+   primitive added on a hypothesis the code then refutes is still worth banking; it is not
+   worth believing in.*
+
+5. **The corpus cannot see four branches at all** — `Remove_PQRS`'s left-clip and its 80 ms
+   arm, `Remove_QRS_single`'s left-clip, and B7b's throw: **0 of 28,574** beat-iterations.
+   The synthetic fixtures in `stage6/synth__*` are the only things in existence that reach
+   them, and `test_the_synthetic_fixtures_are_the_only_thing_that_reaches_four_branches`
+   asserts it.
+
+### The other things the stage found
+
+- **B41 is a live crash.** `Remove_QRST` throws on any FPT with fewer than 3 beats, and
+  `P_Detection.m:98` calls it unguarded. Nothing had ever exercised it.
+- **B7b has two doors, not one.** E4 corrected the register once and stopped one door short.
+  The second needs no sentinel in column 6 at all.
+- **B38 is the same defect wearing three faces** — a crash in `Remove_PQRS`, a *different*
+  crash in `Remove_QRST`, and silent corruption in `Remove_QRS_single`. Only the sibling
+  whose baseline block is commented out lives long enough to show it.
+- **`Remove_QRST`'s Poincaré block is dead code on 549 of 1849 leads** (B39). The comments
+  describe building a template. No template is ever built.
+- **`intervalNotSigmoid`'s NaN arm fires 85 times** in the entire corpus — an arm of an
+  output nothing consumes, on 0.3% of leads. Pinned by count so it cannot quietly reach zero.
 
 ---
 
@@ -746,6 +927,19 @@ The project tolerance is `rtol=1e-9, atol=1e-12`. The two **IIR-filtered** golde
 the observed maxima are 2.2e-12 (`mfiltfilt`) and 1.1e-11 (`mdecimate`, at `r=4`). This is
 ~8 orders below the smallest sample-index-flipping perturbation, and it is *absolute*
 slack on signals of order 1 — `rtol` still binds everywhere the signal is large.
+
+**Stage 6 adds two more, both narrow and both measured.**
+
+| Gate | Tolerance | Observed | Why |
+|---|---|---|---|
+| `Remove_PQRS` **composition gate** | `atol=1e-9` | **2.9e-11** worst over 1849 leads | The gate routes the port's `replaced_signal` through a 20 Hz Butterworth `filtfilt` and two median baseline passes (`T_Detection.m:67-72`) before comparing. That cascade amplifies the ~2e-16 floor of MATLAB's `exp`/`linspace` by five orders. The **direct** gate on the same output (`stage6/pqrs` sweep) is held at the project tolerance and passes at 5.8e-15, so this slack buys nothing that the direct gate does not already pin — it exists so the *free* gate can run on all 1849 leads without a false red. |
+| `Remove_QRST` **single-precision path** (B40) | `rtol=1e-6, atol=1e-7` | 1 float32 ULP (~3e-8) on ~8% of blanked samples | MATLAB's mixed-precision rule is the **opposite** of NumPy's: `single op double` demotes the double and computes in **single**, where `float32 op float64` promotes and computes in **double**. Demoting the ramp up front — MATLAB's *documented* behaviour — gets closest, and no operand ordering tried reproduces it exactly. The path is **unreachable from ECGdeli itself** (`P_Detection.m:93-95` only goes single if the caller's signal was single), so this is one synthetic fixture, asserted at float32 resolution and logged rather than hidden. Every one of the 1849 double-precision leads is held at `atol=1e-12` and passes at **2.2e-16**. |
+
+`replaced_signal` is **not** bit-exact and cannot be made so: the residual is MATLAB's `exp`,
+not its `linspace`. An `mlinspace` that replicates `d1 + (0:n-1).*(d2-d1)/(n-1)` was
+considered and **rejected** — it does not recover exactness, and 2.2e-16 is four orders
+inside the project tolerance. (`compat.mlinspace` exists, but only for the *empty-on-
+non-positive-count* semantics, which is a correctness issue, not a precision one.)
 
 ### Residual gaps
 

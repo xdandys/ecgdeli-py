@@ -59,6 +59,7 @@ select = ["E", "F", "I", "N", "UP", "B", "SIM", "NPY", "RUF"]
 # one property that makes a checkpoint bisect cheap: the name in the test is the
 # name in the .m file.
 "tools/matlab/tally_stage4.py" = ["N803", "N806"]
+"tools/matlab/sabotage_stage6.py" = ["N803", "N806"]
 "tests/test_qrs_detection.py" = ["N803", "N806"]
 
 # ---------------------------------------------------------------- mypy

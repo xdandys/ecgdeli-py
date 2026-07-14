@@ -43,6 +43,52 @@ _BIPH_CRIT = 2.0 / 5.0
 #: shaped complex, and the R peak is the *earlier* of the two, not the larger.
 _W_CRIT = 9.0 / 10.0
 
+#: The 45-degree rotation of the Poincare plot. Entries are exactly +-1, so the matmul is
+#: pure addition and subtraction -- all of the rounding lives in the `/ sqrt(2)` above it.
+_POINCARE_ROT = np.array([[1.0, -1.0], [1.0, 1.0]])
+
+
+def poincare_score(X: F64, index: Idx | slice = slice(None)) -> F64:
+    """The 45-degree Poincare rotation, spelled exactly the way MATLAB *parses* it.
+
+    Six files carry this line byte-for-byte -- `QRS_Detection.m:306`,
+    `Check_R_Peaks_Multi.m:115`, `Remove_QRST.m:60`, `T_Detection.m:212`,
+    `Check_T_Wave.m:124` and `Create_Template.m:102`::
+
+        SCORE=(X-[mean(X(index,1))*ones(...),mean(X(index,2))*ones(...)])*1/sqrt(2)*[1,-1;1,1];
+
+    **`*1/sqrt(2)*` is a DIVISION.** `*` and `/` share precedence in MATLAB and associate
+    left to right, so this parses as `((X-MU) * 1) / sqrt(2) * M` -- it divides by
+    `sqrt(2)`. It does *not* multiply by the reciprocal, and the two differ by one ULP.
+
+    One ULP is decisive here, which is why this function exists instead of a comment.
+    `Remove_QRST.m:78`'s fallback mask is an **inclusive** comparison --
+    `SCORE(:,1) >= min(SCORE(index,1)) & SCORE(:,2) <= max(SCORE(index,2))` -- and two
+    different rows of `X` can be *mathematically identical* in `SCORE` (any two beats whose
+    `RR_k - RR_k+1` agree). Under the divide they compare equal and the row is kept; under
+    the multiply they differ in the last bit and the row is dropped. That changes
+    `median(X(index,2))`, hence `L2`, hence the template length, hence `perc` -- and `perc`
+    sets every blanking window the function cuts.
+
+    Measured against the 1849 banked corpus lead-records (`P_Detection__exit::ant`)::
+
+        ((X - mu) / sqrt(2))     @ M   ->  exact on 1849/1849,  worst 0.0
+        ((X - mu) * (1/sqrt(2))) @ M   ->  WRONG on   19/1849,  worst 2.674e-03
+
+    So do **not** "simplify" the division into a multiplication. It reads as a free
+    micro-optimisation and it silently breaks 19 records. `test_remove_waves.py::
+    test_the_poincare_rotation_divides_by_sqrt2_and_does_not_multiply` is the tripwire.
+
+    Args:
+        X: The Poincare plot, ``(n, 2)`` -- consecutive RR pairs ``(RR_k, RR_k+1)``.
+        index: Which rows the *mean* is taken over. MATLAB re-centres on a shrinking
+            subset while rotating **all** rows; the default selects every row, which is
+            what `QRS_Detection.m:305`'s `index = 1:size(X,1)` amounts to.
+    """
+    mu = X[index].mean(axis=0)
+    out: F64 = ((X - mu) / np.sqrt(2.0)) @ _POINCARE_ROT
+    return out
+
 
 def _ratio(a: float, b: float) -> float:
     """MATLAB's ``a/b``: IEEE semantics, **not** an exception.
@@ -123,11 +169,13 @@ def qrs_template(signal: F64, R_Synced: F64, WB: int) -> tuple[F64, float]:
     #
     # `:305` sets `index = 1:size(X,1)` and `:306` then writes `mean(X(index,1))`. That is
     # the identity -- it selects every row. It *looks* like a subset selection and it is
-    # not; do not "restore" a selection that was never there.
+    # not; do not "restore" a selection that was never there. Unlike `Remove_QRST.m:56-69`,
+    # which runs the same rotation twice over a *shrinking* subset, this one is a single
+    # pass -- same prelude, different algorithm, and `poincare_score` is the only line the
+    # two are allowed to share. See E27 for what is at stake in that line.
     RR = np.diff(R_Synced)
     X = np.column_stack([RR[:-1], RR[1:]]) if RR.size >= 2 else np.zeros((0, 2))
-    rotation = np.array([[1.0, -1.0], [1.0, 1.0]])
-    SCORE: F64 = ((X - X.mean(axis=0)) / np.sqrt(2.0)) @ rotation if X.size else X
+    SCORE: F64 = poincare_score(X) if X.size else X
 
     # `:308-310`. Note the selection is ASYMMETRIC: a lower bound on SCORE[:,0] and no upper
     # one, plus SCORE[:,1] <= 0 (RR_k+1 no longer than RR_k -- on or below the diagonal).
