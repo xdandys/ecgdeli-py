@@ -4,6 +4,8 @@ from ecgdeli._matlab.processing.annotate_ecg_multi import Annotate_ECG_Multi
 from ecgdeli._matlab.processing.check_position_ecg_waves import Check_Position_ECG_Waves
 from ecgdeli._matlab.processing.check_r_peaks_multi import Check_R_Peaks_Multi
 from ecgdeli._matlab.processing.check_small_rr import Check_Small_RR
+from ecgdeli._matlab.processing.check_t_wave import Check_T_Wave
+from ecgdeli._matlab.processing.create_template import Create_Template
 from ecgdeli._matlab.processing.l_operator import l_operator
 from ecgdeli._matlab.processing.p_detection import P_Detection
 from ecgdeli._matlab.processing.qrs_detection import QRS_Detection
@@ -20,6 +22,8 @@ __all__ = [
     "Check_Position_ECG_Waves",
     "Check_R_Peaks_Multi",
     "Check_Small_RR",
+    "Check_T_Wave",
+    "Create_Template",
     "P_Detection",
     "QRS_Detection",
     "Remove_PQRS",

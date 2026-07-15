@@ -149,8 +149,9 @@ def Remove_QRST(signal: ArrayLike, samplerate: float, FPT: ArrayLike) -> tuple[F
         Thl1 = 2.5 * float(mstd(D1))
         Thl2 = 0.7 * float(mstd(D2))
         # ruff reads the MATLAB names `D1`/`D2` as constants and calls this a Yoda
-        # condition. It is not; the uppercase is `Remove_QRST.m:61-62`.
-        index = (D1 < Thl1) & (D2 < Thl2)  # noqa: SIM300
+        # condition (SIM300). It is not; the uppercase is `Remove_QRST.m:61-62`, and
+        # SIM300 is waived for `_matlab/**` in pyproject for exactly this transliteration.
+        index = (D1 < Thl1) & (D2 < Thl2)
         # `:66`. `all([])` is TRUE in MATLAB, so an empty mask breaks out here too.
         if bool(np.all(~index)):
             break

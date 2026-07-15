@@ -52,7 +52,9 @@ select = ["E", "F", "I", "N", "UP", "B", "SIM", "NPY", "RUF"]
 [tool.ruff.lint.per-file-ignores]
 # The _matlab/ transliteration deliberately mirrors MATLAB's naming so it can be
 # diffed against the source (PORTING-PLAN.md D3). N806 = non-lowercase locals.
-"src/ecgdeli/_matlab/**" = ["N801", "N802", "N803", "N806"]
+# SIM300 (Yoda) for the same reason: MATLAB writes `D1<Thl1` / `T2>=Th`, and the port
+# keeps the operand order so the comparison diffs line-for-line against the source.
+"src/ecgdeli/_matlab/**" = ["N801", "N802", "N803", "N806", "SIM300"]
 
 # The golden tooling and the parity tests read MATLAB's OWN dumped variables --
 # `Dx`, `Bound_A`, `R_type`, `WB`, `H`. Renaming them to snake_case would break the
@@ -61,6 +63,7 @@ select = ["E", "F", "I", "N", "UP", "B", "SIM", "NPY", "RUF"]
 "tools/matlab/tally_stage4.py" = ["N803", "N806"]
 "tools/matlab/sabotage_stage6.py" = ["N803", "N806"]
 "tools/matlab/sabotage_stage7.py" = ["N803", "N806"]
+"tools/matlab/sabotage_stage9.py" = ["N803", "N806"]
 "tools/matlab/tally_stage7.py" = ["N803", "N806"]
 "tests/test_qrs_detection.py" = ["N803", "N806"]
 # Stage 7. Same reason -- plus N802, because `test_..._the_only_dIso_ever_observed` names the

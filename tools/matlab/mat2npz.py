@@ -42,6 +42,8 @@ ROUTES: dict[str, tuple[Path, bool]] = {
     "stage7": (GOLDENS / "stage7", True),
     "stage8": (GOLDENS / "stage8", True),
     "stage8_full": (FULL / "stage8", False),
+    "stage9": (GOLDENS / "stage9", True),
+    "stage9_full": (FULL / "stage9", False),
     "filtering": (FULL / "filtering", False),
     "deep": (FULL / "deep", False),
     "broad": (FULL / "broad", False),

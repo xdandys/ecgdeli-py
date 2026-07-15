@@ -1,7 +1,8 @@
 # ECGdeli → Python: Staged Porting Plan
 
-**Status:** in progress — **Stages 0–8 complete**, Stages 9–12 remain. Every one of
-`Annotate_ECG_Multi`'s eight flags now runs end to end, including its default, `'all'`.
+**Status:** in progress — **Stages 0–9 complete**, Stages 10–12 remain. Every one of
+`Annotate_ECG_Multi`'s eight flags now runs end to end, including its default, `'all'`; the two
+off-the-hot-path leaves (`Check_T_Wave`, `Create_Template`) are ported and corpus-exact.
 
 **Target:** `ecgdeli-py` — a faithful, numerically validated Python port of
 [ECGdeli](https://github.com/KIT-IBT/ECGdeli) (KIT-IBT), MATLAB ECG delineation toolbox.
@@ -33,7 +34,7 @@ heading `✅ DONE`. Put the detail (what the stage found, deviations, `MExceptio
 | **6** — `Remove_PQRS/QRST/QRS_single` | ✅ **DONE** | 2026-07-14 | `c49cdbd` | Blanking exact on 1849 corpus lead-records (`perc` bit-exact; signals ≤2.2e-16). |
 | **7** — `T_Detection` ★ | ✅ **DONE** | 2026-07-14 | `7f4de91` | 8 checkpoints exact on 1849 leads (`signal`/`Dx` at `atol=1e-10`); `'QRST'` e2e. Broad Tier-3 sweep done. |
 | **8** — `P_Detection` ★ | ✅ **DONE** | 2026-07-14 | `2c190ef` | 1828/1849 exact; the 21 that differ are all measured 1-ULP near-ties, pinned exactly (E37). `'all'` runs e2e. |
-| **9** — `Check_T_Wave` + `Create_Template` | ⬜ not started | — | — | Off the hot path; D2 says port them. |
+| **9** — `Check_T_Wave` + `Create_Template` | ✅ **DONE** | 2026-07-15 | `PENDING` | Both corpus-exact on 436 lead-records (Check_T_Wave FPT cols 9–12; Create_Template ×3 forms). B8/B14/B20/B21/B22 handled; B20 corpus-blind (synthetic fixture), B21+`randn` dead/untestable. Gate C banked. |
 | **10** — Features + full pipeline parity ★★ | ⬜ not started | — | — | The milestone that matters. |
 | **11** — `Get_P_Morphology` | ⬜ not started | — | — | Hardest to match numerically; a leaf. |
 | **12** — Public API, docs, release | ⬜ not started | — | — | — |
@@ -316,8 +317,10 @@ Nine things every completed stage paid for. Each maps to starred errata in `PARI
 
 ---
 
-### Stage 9 — `Check_T_Wave` + `Create_Template`
-Off the hot path (nothing calls them), but D2 says port them.
+### Stage 9 — `Check_T_Wave` + `Create_Template` ✅ DONE
+Off the hot path (nothing calls them), but D2 says port them. **Done 2026-07-15** — both
+corpus-exact on 436 lead-records; full narrative, Gate C matrix and per-bug status in
+`porting/PARITY.md` (Stage 9 findings). What follows is the original scoping, kept for context.
 
 ⚠️ **`Create_Template`'s documented default call `Create_Template(sig,fs,FPT)` cannot run** (**B8**): `if isempty(varargin), varargin='ECG'; end` turns `varargin` into a char array, and the next `varargin{1}` throws "Brace indexing is not supported". It also contains the repo's **only** `randn` (`:136`) — on an early-return warning path. Replicate, document, and mark that path as untestable-by-golden.
 
@@ -445,9 +448,9 @@ Stage 5  Sync_Beats + QRS end-to-end    ─┘
 Stage 6  Remove_PQRS / QRST / QRS_single ─┐
 Stage 7  T_Detection ★                    │  done
 Stage 8  P_Detection ★                    │
-Stage 9  Check_T_Wave + Create_Template  ─┘  ← next
+Stage 9  Check_T_Wave + Create_Template  ─┘  ✅ done
 
-Stage 10 features + FULL PIPELINE PARITY ★★  ← the milestone that matters
+Stage 10 features + FULL PIPELINE PARITY ★★  ← next; the milestone that matters
 Stage 11 Get_P_Morphology                    (hardest to match; leaf)
 Stage 12 API, docs, release
 ```
