@@ -128,6 +128,14 @@ corpus: ## Download every pinned record and verify its SHA-256
 corpus-freeze: ## Download, compute SHA-256s, and rewrite corpus.toml (frozen = true)
 	$(PY) tools/fetch_corpus.py --freeze
 
+.PHONY: annotations
+annotations: ## Fetch + pin the QTDB/LUDB expert annotations (clinical gate, part 3)
+	$(PY) tools/fetch_annotations.py --freeze
+
+.PHONY: clinical
+clinical: ## Score delineation vs QTDB/LUDB experts -> porting/CLINICAL.md
+	$(PY) tools/clinical_validation.py
+
 .PHONY: snippets
 snippets: ## Cut the Tier-1 snippets and regenerate tests/ATTRIBUTION.md
 	$(PY) tools/make_snippets.py

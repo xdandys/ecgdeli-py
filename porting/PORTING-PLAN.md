@@ -1,10 +1,11 @@
 # ECGdeli → Python: Staged Porting Plan
 
-**Status:** in progress — **Stages 0–9 complete; Stage 10 parity + coverage complete, its
-clinical-validation gate (part 3) deferred**; Stages 11–12 remain. Every one of
-`Annotate_ECG_Multi`'s eight flags runs end to end, and the full `Annotate_ExampleECG.m`
+**Status:** in progress — **Stages 0–10 complete** (Stage 10's three gates — parity, coverage,
+and clinical validation — are all green); Stages 11–12 remain. Every one of
+`Annotate_ECG_Multi`'s eight flags runs end to end, the full `Annotate_ExampleECG.m`
 pipeline (filter → annotate → the two feature functions) is reproduced bit-for-bit on the
-bundled example and across the 218-record corpus.
+bundled example and across the 218-record corpus, and the delineation is validated against the
+QTDB + LUDB cardiologist annotations (`porting/CLINICAL.md`).
 
 **Target:** `ecgdeli-py` — a faithful, numerically validated Python port of
 [ECGdeli](https://github.com/KIT-IBT/ECGdeli) (KIT-IBT), MATLAB ECG delineation toolbox.
@@ -37,7 +38,7 @@ heading `✅ DONE`. Put the detail (what the stage found, deviations, `MExceptio
 | **7** — `T_Detection` ★ | ✅ **DONE** | 2026-07-14 | `7f4de91` | 8 checkpoints exact on 1849 leads (`signal`/`Dx` at `atol=1e-10`); `'QRST'` e2e. Broad Tier-3 sweep done. |
 | **8** — `P_Detection` ★ | ✅ **DONE** | 2026-07-14 | `2c190ef` | 1828/1849 exact; the 21 that differ are all measured 1-ULP near-ties, pinned exactly (E37). `'all'` runs e2e. |
 | **9** — `Check_T_Wave` + `Create_Template` | ✅ **DONE** | 2026-07-15 | `10c838a` | Both corpus-exact on 436 lead-records (Check_T_Wave FPT cols 9–12; Create_Template ×3 forms). B8/B14/B20/B21/B22 handled; B20 corpus-blind (synthetic fixture), B21+`randn` dead/untestable. Gate C banked. |
-| **10** — Features + full pipeline parity ★★ | ◧ **parity + coverage DONE** | 2026-07-15 | `90e204a` | Both feature fns corpus-exact (222 fixtures); full example pipeline reproduced from raw + across corpus (16 near-tie records pinned, E37/E38). B25 `fixed` arm landed; B34/B35 live+tested; Gate C banked; 93% branch cov. **Clinical validation (gate part 3) deferred** — needs QTDB/LUDB annotation fetch + metrics harness, no MATLAB, no deadline. |
+| **10** — Features + full pipeline parity ★★ | ✅ **DONE** | 2026-07-15 | `<pending>` | Both feature fns corpus-exact (222 fixtures); full example pipeline reproduced from raw + across corpus (16 near-tie records pinned, E37/E38). B25 `fixed` arm landed; B34/B35 live+tested; Gate C banked; 93% branch cov. **Clinical validation (part 3) done** — all 305 QTDB+LUDB records scored vs experts in both modes (`CLINICAL.md`); R-peak Se 99.8%/PPV ~100% on LUDB; `fixed` improves QRS/T boundary error (vindicates B9/B11), degrades P (flagged). No MATLAB. |
 | **11** — `Get_P_Morphology` | ⬜ not started | — | — | Hardest to match numerically; a leaf. |
 | **12** — Public API, docs, release | ⬜ not started | — | — | — |
 
@@ -334,27 +335,29 @@ Other bugs in scope: **B20** (misplaced parenthesis at `:268`; `T_Detection.m:52
 
 ---
 
-### Stage 10 — Feature extraction + full pipeline parity ★ — ◧ PARITY + COVERAGE DONE
+### Stage 10 — Feature extraction + full pipeline parity ★ — ✅ DONE
 `ExtractAmplitudeFeaturesFromFPT`, `ExtractIntervalFeaturesFromFPT`, and the complete `Annotate_ECG_Multi` (`'all'` / `'PQRST'`).
 
-**Done 2026-07-15 (gate parts 1 & 2).** Both feature functions are corpus-exact on 222 fixtures;
-the full `Annotate_ExampleECG.m` pipeline is reproduced from raw on the bundled example and across
-the 218-record corpus (16 E37/E38 near-tie records pinned/xfailed). B25 landed with a `fixed` arm;
-B34/B35 are live and tested; B37 pinned dead; Gate C banked; branch coverage 93% on
-`_matlab/processing/`. Full narrative + Gate C matrix in `porting/PARITY.md` (Stage 10 findings).
-**Gate part 3 (clinical validation) is the remaining follow-on** — spec kept intact below; it
-needs a `wfdb` fetch of QTDB/LUDB expert annotations and the metrics harness, uses **no MATLAB**,
-and is not deadline-bound.
+**Done 2026-07-15 — all three gates green.** Both feature functions are corpus-exact on 222
+fixtures; the full `Annotate_ExampleECG.m` pipeline is reproduced from raw on the bundled example
+and across the 218-record corpus (16 E37/E38 near-tie records pinned/xfailed). B25 landed with a
+`fixed` arm; B34/B35 are live and tested; B37 pinned dead; Gate C banked; branch coverage 93% on
+`_matlab/processing/`. **Part 3 (clinical validation) is done**: `tools/clinical_validation.py`
+(`make annotations` + `make clinical`) scores the delineation against the QTDB + LUDB cardiologist
+annotations across all 305 annotated records, both fidelity modes, into `porting/CLINICAL.md` —
+no MATLAB. Headline: LUDB R-peak Se 99.8% / PPV ~100%; `fixed` mode measurably tightens QRS/T
+boundary error (vindicating B9/B11) but degrades P (flagged for a root-cause pass). Full narrative
++ Gate C matrix + clinical findings in `porting/PARITY.md`.
 
 ⚠️ `ExtractIntervalFeaturesFromFPT` hardcodes a `2.*` scale factor to convert samples→ms — i.e. **it silently assumes fs = 500 Hz** and is wrong by 2× on the bundled 1000 Hz example. This is a genuine upstream bug (**B25**), and a prime candidate for the `strict_matlab=False` fix. Uses `maxk`/`mink`.
 
 ⚠️ **B34 goes live here.** `Sync_Beats`' twelve consensus medians have **no `> 0` mask**, so a lead that matched R but detected no P/T averages its `0` sentinel in as a *value* — latent on the QRS-only path, live once T/P columns are populated. And **B35** fabricates per-lead fiducials for missed beats in `FPT_Cell{i}`, which the per-lead feature arrays will read as measurements. Both are `replicated` (no fix — the source makes no clinical judgement); the feature layer must be tested knowing they are there.
 
-**Gate — the headline milestone, three parts:**
+**Gate — the headline milestone, three parts (all ✅):**
 
-1. **Parity.** Running the exact `Annotate_ExampleECG.m` pipeline (baseline removal → HP/LP → notch → isoline → `Annotate_ECG_Multi`), Python reproduces `FPT_MultiChannel` and all 12 `FPT_Cell` entries **exactly**, plus both feature arrays to 1e-9 — on the bundled example **and across the full Tier-2 corpus** (§6.1): every sample rate, all leads, thousands of records. Parity on one record is a demo; parity on the corpus is a port.
-2. **Coverage.** ≥90% branch coverage on `src/ecgdeli/_matlab/processing/`, with every uncovered branch explained in `PARITY.md` (§6.2).
-3. **Clinical validation.** Delineation metrics against the QTDB and LUDB expert annotations, reported in **both** `strict_matlab` and `fixed` mode (§6.5). Because `wfdb` yields those annotations **0-based**, they are compared against the 0-based facade **with no shift anywhere in the comparison path** (D4) — the one place a stray `±1` would be hardest to notice.
+1. **Parity ✅.** Running the exact `Annotate_ExampleECG.m` pipeline (baseline removal → HP/LP → notch → isoline → `Annotate_ECG_Multi`), Python reproduces `FPT_MultiChannel` and all 12 `FPT_Cell` entries **exactly**, plus both feature arrays to 1e-9 — on the bundled example **and across the full Tier-2 corpus** (§6.1): every sample rate, all leads, thousands of records. Parity on one record is a demo; parity on the corpus is a port.
+2. **Coverage ✅.** ≥90% branch coverage on `src/ecgdeli/_matlab/processing/` (93%), with every uncovered branch explained in `PARITY.md` (§6.2).
+3. **Clinical validation ✅.** Delineation metrics against the QTDB and LUDB expert annotations, reported in **both** `strict_matlab` and `fixed` mode (§6.5) — `porting/CLINICAL.md`, all 305 annotated records. `wfdb` yields the annotations **0-based** and they are compared against the 0-based `FPT` facade **with no shift anywhere in the comparison path** (D4); a `±1` negative-control test (`tests/test_clinical_validation.py`) proves the comparison would catch a stray shift.
 
 **This is the moment the port is "done" in the sense that matters.**
 
@@ -461,8 +464,8 @@ Stage 7  T_Detection ★                    │  done
 Stage 8  P_Detection ★                    │
 Stage 9  Check_T_Wave + Create_Template  ─┘  ✅ done
 
-Stage 10 features + FULL PIPELINE PARITY ★★  ← next; the milestone that matters
-Stage 11 Get_P_Morphology                    (hardest to match; leaf)
+Stage 10 features + FULL PIPELINE PARITY ★★  ✅ done (parity + coverage + clinical validation)
+Stage 11 Get_P_Morphology                    ← next; hardest to match; leaf
 Stage 12 API, docs, release
 ```
 
