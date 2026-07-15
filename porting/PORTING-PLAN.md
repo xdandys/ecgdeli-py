@@ -1,8 +1,10 @@
 # ECGdeli → Python: Staged Porting Plan
 
-**Status:** in progress — **Stages 0–9 complete**, Stages 10–12 remain. Every one of
-`Annotate_ECG_Multi`'s eight flags now runs end to end, including its default, `'all'`; the two
-off-the-hot-path leaves (`Check_T_Wave`, `Create_Template`) are ported and corpus-exact.
+**Status:** in progress — **Stages 0–9 complete; Stage 10 parity + coverage complete, its
+clinical-validation gate (part 3) deferred**; Stages 11–12 remain. Every one of
+`Annotate_ECG_Multi`'s eight flags runs end to end, and the full `Annotate_ExampleECG.m`
+pipeline (filter → annotate → the two feature functions) is reproduced bit-for-bit on the
+bundled example and across the 218-record corpus.
 
 **Target:** `ecgdeli-py` — a faithful, numerically validated Python port of
 [ECGdeli](https://github.com/KIT-IBT/ECGdeli) (KIT-IBT), MATLAB ECG delineation toolbox.
@@ -35,7 +37,7 @@ heading `✅ DONE`. Put the detail (what the stage found, deviations, `MExceptio
 | **7** — `T_Detection` ★ | ✅ **DONE** | 2026-07-14 | `7f4de91` | 8 checkpoints exact on 1849 leads (`signal`/`Dx` at `atol=1e-10`); `'QRST'` e2e. Broad Tier-3 sweep done. |
 | **8** — `P_Detection` ★ | ✅ **DONE** | 2026-07-14 | `2c190ef` | 1828/1849 exact; the 21 that differ are all measured 1-ULP near-ties, pinned exactly (E37). `'all'` runs e2e. |
 | **9** — `Check_T_Wave` + `Create_Template` | ✅ **DONE** | 2026-07-15 | `10c838a` | Both corpus-exact on 436 lead-records (Check_T_Wave FPT cols 9–12; Create_Template ×3 forms). B8/B14/B20/B21/B22 handled; B20 corpus-blind (synthetic fixture), B21+`randn` dead/untestable. Gate C banked. |
-| **10** — Features + full pipeline parity ★★ | ⬜ not started | — | — | The milestone that matters. |
+| **10** — Features + full pipeline parity ★★ | ◧ **parity + coverage DONE** | 2026-07-15 | _pending_ | Both feature fns corpus-exact (222 fixtures); full example pipeline reproduced from raw + across corpus (16 near-tie records pinned, E37/E38). B25 `fixed` arm landed; B34/B35 live+tested; Gate C banked; 93% branch cov. **Clinical validation (gate part 3) deferred** — needs QTDB/LUDB annotation fetch + metrics harness, no MATLAB, no deadline. |
 | **11** — `Get_P_Morphology` | ⬜ not started | — | — | Hardest to match numerically; a leaf. |
 | **12** — Public API, docs, release | ⬜ not started | — | — | — |
 
@@ -332,8 +334,17 @@ Other bugs in scope: **B20** (misplaced parenthesis at `:268`; `T_Detection.m:52
 
 ---
 
-### Stage 10 — Feature extraction + full pipeline parity ★
+### Stage 10 — Feature extraction + full pipeline parity ★ — ◧ PARITY + COVERAGE DONE
 `ExtractAmplitudeFeaturesFromFPT`, `ExtractIntervalFeaturesFromFPT`, and the complete `Annotate_ECG_Multi` (`'all'` / `'PQRST'`).
+
+**Done 2026-07-15 (gate parts 1 & 2).** Both feature functions are corpus-exact on 222 fixtures;
+the full `Annotate_ExampleECG.m` pipeline is reproduced from raw on the bundled example and across
+the 218-record corpus (16 E37/E38 near-tie records pinned/xfailed). B25 landed with a `fixed` arm;
+B34/B35 are live and tested; B37 pinned dead; Gate C banked; branch coverage 93% on
+`_matlab/processing/`. Full narrative + Gate C matrix in `porting/PARITY.md` (Stage 10 findings).
+**Gate part 3 (clinical validation) is the remaining follow-on** — spec kept intact below; it
+needs a `wfdb` fetch of QTDB/LUDB expert annotations and the metrics harness, uses **no MATLAB**,
+and is not deadline-bound.
 
 ⚠️ `ExtractIntervalFeaturesFromFPT` hardcodes a `2.*` scale factor to convert samples→ms — i.e. **it silently assumes fs = 500 Hz** and is wrong by 2× on the bundled 1000 Hz example. This is a genuine upstream bug (**B25**), and a prime candidate for the `strict_matlab=False` fix. Uses `maxk`/`mink`.
 

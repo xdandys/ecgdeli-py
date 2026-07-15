@@ -175,8 +175,7 @@ def main() -> int:
         print("no Stage 9 goldens found; run `make goldens` first")
         return 1
 
-    baseline = [(_load(p), None) for p in leads]
-    baseline = [(g, _observables(g)) for g, _ in baseline]
+    baseline = [(g, _observables(g)) for g in (_load(p) for p in leads)]
 
     header = "sabotage".ljust(34) + "  ".join(gk.rjust(9) for gk in GATES)
     print(header)

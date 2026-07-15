@@ -67,7 +67,7 @@ committed under `tests/goldens/crash/`.
 | B22 | `Create_Template.m:222` | De-means `Template`, *then* subtracts `mean(Template)` (now ≈0) from `Template_matrix` → the matrix is never actually de-meaned. **Stage 9: replicated + `fixed`.** Live only on the `'QRS'` path. `fixed` subtracts `Template_matrix`'s own per-column mean; pinned exactly — moves **435 of 436** corpus leads and **8 of 8** committed. | replicated + `fixed` |
 | B23 | `T_Detection.m:217,253` | No empty-guard on the four `:253` medians → `T_type = sign(NaN) = NaN` → `if T_type>0` is **false** → every beat silently takes the **negative-T** arm. Not a throw; a wrong branch. Live on **178 of 1849** leads. **Stage 7 correction: "`Check_T_Wave` guards this" is true and USELESS.** Borrowing `Check_T_Wave.m:143`'s `isempty(MP_plus)‖isempty(MP_minus)` guard is a **no-op** — on all 178 leads `MP` is `0×2`, so the guard's own fallback `median(MP(:,1))` is NaN *again*. It is a fourth unreachable block, next to B14/B24/B2 (`stage7/semantics__b23_guard_is_a_noop`). **The real door is `:217`, in this file**: `if length(Ind_QRS_normal)<2` tests the length *before* the `:220` trim `(2:end-1)` that empties it. Resolved from the banked `SCORE`/`Thl1`: **178/178** of the NaN leads arrive through the trim, **0/178** through the guard (which does fire — on 39 other leads — it just cannot reach a B23 lead). Testing the *post-trim* length makes the author's own `:218` fallback fire on exactly those 178. That is the `fixed` arm. | replicated + `fixed` |
 | B24 | `QRS_Detection.m:53` | `size(varargin,1)==2` is never true for a row cell → the `'mute'` option is **unreachable**. | dead |
-| B25 | `ExtractIntervalFeaturesFromFPT.m:71-81` | Hardcoded `2.*` samples→ms factor **assumes fs = 500 Hz**; wrong by 2× on the bundled 1000 Hz example. Prime `fixed`-mode candidate. | open |
+| B25 | `ExtractIntervalFeaturesFromFPT.m:53-85` | Hardcoded `2.*` samples→ms factor **assumes fs = 500 Hz**; wrong by 2× on the bundled 1000 Hz example. **Ported Stage 10.** The bug is that the function has **no `samplerate` argument** — it cannot know the rate, so it assumes one. The `fixed` arm adds an optional `samplerate` and uses the true `1000/fs`; on the 1000 Hz example every interval halves exactly, moving all finite non-zero entries. Measured blindness: the repair moves **118 of 222** corpus fixtures — the other 104 are **at exactly 500 Hz**, where `2.*` is already correct, so B25 is invisible there. That is why it shipped. | replicated + `fixed` |
 | B26 | `QRS_Detection.m:428` vs `Check_R_Peaks_Multi.m:237` | `donoff` is 25 ms in one and 20 ms in the other; **both comments say 20 ms**. | **fixed** |
 | **B27** | `Get_P_Morphology.m:58,226` | **NEW.** Both `designfilt` calls hardcode `'SampleRate', 1000`, ignoring the `samplerate` argument entirely. Same class as B25. | open |
 | **B28** | `Annotate_ExampleECG.m:102,110` | **NEW.** The example extracts `FPT_Cell{3,1}` and plots `ecg_filtered_isoline(:,3)` — that is **lead 3**, while the variable is named `FPT_LeadI` and the comment says Lead I. Not a library bug, but a landmine in Stage 12's "reproduce the example's figures" gate. | open |
@@ -92,6 +92,83 @@ committed under `tests/goldens/crash/`.
 | **B46** | `P_Detection.m:443-445, 459-461` | **NEW (Stage 8). A live crash path, and it is a *documented public option*.** `search_p`'s left clip reconstructs `p(1,1) = 2*wt_max - p_width + idx - 1` for a window that **starts at sample 1**, so the correct answer is simply `idx`. The other two branches get this right (`window_start + idx - 1`); only the clipped one invents an offset. Two faces: a **wrong position** (`clip__left_max`: `wt_max=17` → reports 9, not 1) and, for a small enough `wt_max`, a **non-positive** index that `:454` then reads → `MATLAB:badsubscript` (`clip__left_crash_max`, fs=500, `wt_max=4` → `p(1,1) = -5`). Reachable **only** with `take_wt_max = 0` — the half of `search_p` that had **zero ground truth** before this stage. `fixed` returns `idx`, removing both faces at once. | **replicated + `fixed`** |
 | **B47** | `P_Detection.m:443, 459, 316, 319` | **NEW (Stage 8).** Two faces of one habit — a guard written for a 0-based world in a 1-based language. **(a)** `wt_max - p_width == 0` makes `:443`'s strict `< 0` **false**, so control falls to `:449`'s `else`, which slices `filteredsignal(0 : 2*p_width)` — **index zero**, `MATLAB:badsubscript` at `:450`. A one-sample boundary between B46's wrong answer and a crash (`clip__boundary`). **(b)** When the template is degenerate, `:311`/`:312`'s `find(...,1,'first')` returns **empty**, and `if [] >= segmint-1` is `if []`, which MATLAB evaluates as **false** — so the two guards written to catch a degenerate template **cannot fire on a degenerate template**, and the 50 ms fallbacks below them are dead. `:327` then builds an empty `cumsum` and `:329`'s `(end)` throws. **That is what actually kills a dead lead — NOT `mahal`, which returns all-NaN without complaint** (measured; the plan expected a crash there and there is none). Banked: `synth__flat_lead` (throws at `:329`). | **replicated + `fixed`** |
 | **B48** | `P_Detection.m:190-192` | **NEW (Stage 8). A shape rule, not an empty-vector rule** — same species as B43, one function over. `:190` concatenates two **empty** `find` results and `:192` then assigns `all_wt_max(:,3) = -1`. **Assigning a column to an `N×0` matrix GROWS it to `N×3`**, so an empty search does **not** stay empty and `:196`'s `~isempty` is *true*. How many rows it grows to depends on the **orientation** of the empties, which depends on `numel(d_sum_sig_i)`: **1** (equal consecutive R peaks) → finds are `1×0` → concat `2×0` → **`2×3`, two phantom rows**; **2** (adjacent R peaks) → finds are `0×0` → concat `0×0` → **`1×3`, one phantom row**; **≥3** (normal) → finds are `0×1` → concat `0×1` → `0×3`, still empty → the `:205` fallback survives. The phantom rows carry position `0`, so `:197`'s `+ rpeak(i)` puts them **exactly on the R peak**. **Result: on a degenerate RR interval ECGdeli does not report "no P wave" — it reports a P wave on top of the QRS complex**, and the `:205`/`:247` fallback the author wrote for exactly this case is unreachable. Reachable from the public API (`Annotate_ECG_Multi(…,'P',FPT)`; nothing polices column 6). 0 of 1849 corpus leads; banked `synth__equal_rpeaks`. **No `fixed` arm** — the honest repair is the author's own fallback, but that is a guess about intent, and a midpoint of a 10-sample window is no more meaningful than a P wave on the R peak. Replicate, document, do not guess. | **replicated** |
+
+---
+
+## Verified against MATLAB during Stage 10
+
+The two feature functions are **off the hot path** — only `Annotate_ExampleECG.m` calls them, at
+the very end. So (like Stage 9) their goldens bank the FULL inputs and outputs, generated by
+driving the exact example pipeline (`ECG_High_Low_Filter(1,40)` → `Notch_Filter(50,1)` →
+`Isoline_Correction` → `Annotate_ECG_Multi('all')`) across the corpus and running both feature
+functions on the result. 222 fixtures: 4 Tier-1 committed + 218 Tier-2.
+
+| Probe | MATLAB behaviour (measured) |
+|---|---|
+| `ExtractAmplitudeFeaturesFromFPT(FPT_Cell, signal)` on 222 fixtures | `amp` (L×N×5) **exact on 222/222** |
+| `ExtractIntervalFeaturesFromFPT(FPT_Cell, FPT_MultiChannel)` on 222 | `intv_lw` (L×N×7) + `intv_sync` (N×8) **exact on 222/222** |
+| full pipeline (from raw) + both features on `example10s` | `FPT_MultiChannel`, all 12 `FPT_Cell`, the filtered signal, and all three feature arrays **exact** |
+| full pipeline on 218 corpus records (from banked filtered signal) | **exact on 202**; the **16 near-tie records are pinned/xfailed** (E37/E38), not tolerated |
+| 15-lead PTB record | `amp`/`intv_lw` **grow to 15 rows** — MATLAB's `zeros(12,...)` auto-grows when the write loop reaches `size(signal,2)=15`; the true row count is `max(12, n_leads)` |
+| `2.*(off-on)` when `off<on` (a missed T-off, etc.) | a **negative** double duration — 15 corpus records carry one, and `save` stores them signed, so MATLAB is **not** doing saturating `uint16` arithmetic |
+| `save -v7` of an integer-valued FPT/duration | stored as **lossless `uint16`**; signed/fractional arrays stay signed — a storage detail `loadmat` inverts, not a value change (same for every prior stage's FPT golden) |
+
+## Stage 10 findings
+
+Both feature functions ported and validated to **bit-exactness on all 222 fixtures** for the
+isolated gate, and the full example pipeline reproduces MATLAB end to end **from the raw signal**
+(the "exact `Annotate_ExampleECG.m` pipeline" of the plan's gate part 1). The isolated feature
+gate never runs a detector, so it is exact on every record including the near-tie set; only the
+Python **full-pipeline** gate inherits E37/E38, where 16 records are pinned and xfailed exactly
+(derived from Stage 8's per-lead `KNOWN_TIE_LEADS`, so the two cannot drift). Feature tolerance is
+the project default (`assert_close`, 1e-9/1e-12); every FPT column is exact.
+
+**Coverage.** Branch coverage on `src/ecgdeli/_matlab/processing/` is **93%** (statement 94%),
+above the 90% gate; both new files are at **100%**. Uncovered branches are the same
+already-documented dead/degenerate paths carried by prior stages (`create_template`, `check_t_wave`,
+`p_detection`, `t_detection`) — none introduced by Stage 10.
+
+**B25 gets the stage's one `fixed` arm** (`open → replicated + fixed`). The function's real defect
+is that it has no rate argument; the port adds an optional `samplerate` and, under
+`set_fidelity("fixed")`, uses `1000/fs`. Both arms are tested; the fix is pinned to the count of
+finite non-zero intervals it moves (E34), and the corpus-level measurement is that it is
+**invisible at 500 Hz** (104 of 222 fixtures) — the reason the bug was never caught upstream.
+
+**B34/B35 go live and are left live.** Once T and P columns are populated, `Sync_Beats`' maskless
+medians (B34) and its fabricated cross-channel median rows (B35) reach the per-lead feature arrays
+as if they were measurements. The goldens carry MATLAB's own B34/B35-afflicted output, so
+reproducing them **is** the parity claim. `test_b34_b35_artifacts_flow_into_features_unmasked` is
+the negative control: a synthetic lead with a `0` P sentinel must read sample 1 (the `<=0→1`
+clamp) and yield a `0` P-duration, proving the port does not silently "helpfully" drop them.
+
+**B37 stays dead**; `test_column_13_is_always_zero` pins column 13 ≡ 0 across the goldens.
+
+### Gate C — sabotage matrix (`tools/matlab/sabotage_stage10.py`, 222 fixtures)
+
+Observables are the three banked outputs. The unflagged reimplementation reproduces every golden
+(baseline green), so each row flips exactly one thing away from a faithful baseline.
+
+```
+                                           amp     intv_lw   intv_sync
+----------------------------------------------------------------------
+B25 repaired (real 1000/fs factor)           .         118         118
+amp: drop the <=0 -> 1 clamp                 .           .           .   <- BLIND
+amp: drop the > N -> N clamp                 2           .           .
+amp: read P from col 1 not col 2           222           .           .
+interval: drop the < 5 -> NaN mask           .           .          81
+interval: maxk/mink NaN-first                .           .          81
+```
+
+**The one blind row is explained and covered.** `amp: drop the <=0 -> 1 clamp` moves nothing on
+the corpus because B35 hands every "missed" beat a positive fabricated median row, so no read
+column (2/5/6/7/11) is ever `<= 0` on real data — if the port dropped that clamp, every Stage-10
+corpus test would stay green. The covering fixture is
+`test_b34_b35_artifacts_flow_into_features_unmasked`, which constructs the `0`-P lead the corpus
+never produces. Every other row moves ≥1 fixture: the `>N` clamp is exercised by the 2 records
+whose delineation runs past the signal end (D-fpt-1's INCART case — dropping it crashes on an
+out-of-range read, counted as the divergence); the column mapping is load-bearing on all 222; and
+both sync sabotages move 81 (records where a lead's `<5` cell or the NaN ordering changes the
+2nd-extreme vote).
 
 ---
 
@@ -1177,7 +1254,7 @@ behaviour still exists, in `_matlab/`, golden-tested.
 | ID | Facade | MATLAB | Why |
 |---|---|---|---|
 | **D-fpt-1** | `FPT.amplitudes()` returns **NaN** for an index past the end of the signal. | `ExtractAmplitudeFeaturesFromFPT.m:49` **clamps** it to the last sample (and `:50` clamps `<= 0` up to sample 1). | Clamping an out-of-range index to the last sample *is* the "silently returns a plausible number" failure D4 exists to prevent. Out-of-range indices are **routine**, not corruption — measured on 4 of the 12 committed snippets (INCART beat 7 has T-off at 1304 against 1285 samples), because the last beat's T wave runs off the end of the record. So the facade can neither raise by default nor clamp by default. `out_of_range="clamp"` reproduces MATLAB exactly for anyone who wants it. |
-| **D-fpt-2** | `FPT.intervals(fs)` uses the **real** `fs`, and the last beat's RR is NaN. | `ExtractIntervalFeaturesFromFPT.m:71-81` hardcodes a `2.*` samples→ms factor (**B25**: it assumes fs = 500 Hz) and duplicates the previous RR for the last beat. | Two functions, one job, different contracts. The parity port keeps B25 and lands in `_matlab/processing/` at Stage 10. **Do not unify them.** |
+| **D-fpt-2** | `FPT.intervals(fs)` uses the **real** `fs`, and the last beat's RR is NaN. | `ExtractIntervalFeaturesFromFPT.m:53-85` hardcodes a `2.*` samples→ms factor (**B25**: it assumes fs = 500 Hz) and duplicates the previous RR for the last beat. | Two functions, one job, different contracts. The parity port (Stage 10, `_matlab/processing/extract_interval_features_from_fpt.py`) keeps B25 by default and offers the real-`fs` behaviour only behind `set_fidelity("fixed")` — but even the fixed arm duplicates the last RR, unlike the facade. **Do not unify them.** |
 
 ---
 
