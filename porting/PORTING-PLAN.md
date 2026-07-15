@@ -34,7 +34,7 @@ heading `✅ DONE`. Put the detail (what the stage found, deviations, `MExceptio
 | **6** — `Remove_PQRS/QRST/QRS_single` | ✅ **DONE** | 2026-07-14 | `c49cdbd` | Blanking exact on 1849 corpus lead-records (`perc` bit-exact; signals ≤2.2e-16). |
 | **7** — `T_Detection` ★ | ✅ **DONE** | 2026-07-14 | `7f4de91` | 8 checkpoints exact on 1849 leads (`signal`/`Dx` at `atol=1e-10`); `'QRST'` e2e. Broad Tier-3 sweep done. |
 | **8** — `P_Detection` ★ | ✅ **DONE** | 2026-07-14 | `2c190ef` | 1828/1849 exact; the 21 that differ are all measured 1-ULP near-ties, pinned exactly (E37). `'all'` runs e2e. |
-| **9** — `Check_T_Wave` + `Create_Template` | ✅ **DONE** | 2026-07-15 | `PENDING` | Both corpus-exact on 436 lead-records (Check_T_Wave FPT cols 9–12; Create_Template ×3 forms). B8/B14/B20/B21/B22 handled; B20 corpus-blind (synthetic fixture), B21+`randn` dead/untestable. Gate C banked. |
+| **9** — `Check_T_Wave` + `Create_Template` | ✅ **DONE** | 2026-07-15 | `10c838a` | Both corpus-exact on 436 lead-records (Check_T_Wave FPT cols 9–12; Create_Template ×3 forms). B8/B14/B20/B21/B22 handled; B20 corpus-blind (synthetic fixture), B21+`randn` dead/untestable. Gate C banked. |
 | **10** — Features + full pipeline parity ★★ | ⬜ not started | — | — | The milestone that matters. |
 | **11** — `Get_P_Morphology` | ⬜ not started | — | — | Hardest to match numerically; a leaf. |
 | **12** — Public API, docs, release | ⬜ not started | — | — | — |
