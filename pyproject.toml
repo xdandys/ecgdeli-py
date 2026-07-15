@@ -18,6 +18,12 @@ classifiers = [
 ]
 dependencies = ["numpy>=1.26", "scipy>=1.11", "pywavelets>=1.5"]
 
+# matplotlib is needed only to run `examples/annotate_example_ecg.py`; the library
+# itself never imports it. Install with `pip install ecgdeli[examples]` or
+# `uv sync --extra examples`.
+[project.optional-dependencies]
+examples = ["matplotlib>=3.8"]
+
 [project.urls]
 Homepage = "https://github.com/KIT-IBT/ECGdeli"
 

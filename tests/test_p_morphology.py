@@ -68,7 +68,8 @@ def _assert_morphology_matches(
     want_peaks = _peaks(g)
     assert len(peaks) == len(want_peaks), "lead count differs"
     for lead, want in enumerate(want_peaks):
-        got = peaks[lead] if peaks[lead] is not None else np.zeros((0, 2), dtype=np.float64)
+        got_lead = peaks[lead]
+        got = got_lead if got_lead is not None else np.zeros((0, 2), dtype=np.float64)
         assert got.shape == want.shape, f"Peaks lead {lead}: {got.shape} != {want.shape}"
         np.testing.assert_allclose(got, want, rtol=RTOL, atol=1e-9, equal_nan=True)
 

@@ -80,6 +80,9 @@ def design_lowpass_fir(
     return np.asarray(taps, dtype=np.float64)
 
 
+# fmt: off
+# These are pinned MATLAB coefficients (data, not code): 470 + 455 floats laid out a few
+# per line to stay readable. `ruff format` would otherwise explode each to its own line.
 _TAPS_15 = np.array([
     -0.0005406076548591669, -8.689757022052049e-05, -9.18808660808144e-05,
     -9.543006718903176e-05, -9.761833145092817e-05, -9.803095682254354e-05,
@@ -395,3 +398,4 @@ _TAPS_45 = np.array([
     0.00016044035351477, 0.00020002982383688064, 0.00021341993768696487,
     0.0002049884387424865, 0.0005895961080309576,
 ], dtype=np.float64)
+# fmt: on
