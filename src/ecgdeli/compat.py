@@ -57,6 +57,7 @@ __all__ = [
     "mfiltfilt",
     "mfiltfilt_sos",
     "mfindpeaks",
+    "mfindpeaks_opts",
     "mhist",
     "mink",
     "mlinspace",
@@ -120,6 +121,53 @@ def _sp_plateau_left_edges(x: F64) -> Idx:
     props: Any
     _, props = scipy.signal.find_peaks(x, plateau_size=1)
     return np.asarray(props["left_edges"], dtype=np.intp)
+
+
+def _sp_peak_prominences(x: F64, peaks: Idx) -> tuple[F64, Idx, Idx]:
+    """``scipy.signal.peak_prominences`` with the untyped boundary confined here.
+
+    ``wlen`` is left at its default (the whole signal), matching MATLAB ``findpeaks``, which
+    searches to the nearest higher peak or the signal end with no window limit.
+    """
+    prom: Any
+    lb: Any
+    rb: Any
+    prom, lb, rb = scipy.signal.peak_prominences(x, peaks)
+    return (
+        np.asarray(prom, dtype=np.float64),
+        np.asarray(lb, dtype=np.intp),
+        np.asarray(rb, dtype=np.intp),
+    )
+
+
+def _sp_peak_widths(x: F64, peaks: Idx, prom_data: tuple[F64, Idx, Idx]) -> F64:
+    """``scipy.signal.peak_widths`` at half prominence (MATLAB ``WidthReference='halfprom'``).
+
+    The explicit ``prominence_data`` bounds the crossing search by the *same* left/right bases
+    the prominence used, so the width can never drift from a silent prominence recompute.
+    """
+    out: Any = scipy.signal.peak_widths(x, peaks, rel_height=0.5, prominence_data=prom_data)
+    return np.asarray(out[0], dtype=np.float64)
+
+
+def _select_by_distance(pos: F64, height: F64, distance: float) -> npt.NDArray[np.bool_]:
+    """MATLAB ``findpeaks``' ``MinPeakDistance``: greedy, tallest kept first.
+
+    Walk peaks from tallest to shortest; each still-kept peak evicts every other kept peak
+    strictly nearer than ``distance`` in ``pos`` (X-location) units. MATLAB applies this
+    **after** the prominence cut, so it runs on the already-filtered set -- unlike scipy's
+    combined ``find_peaks(distance=, prominence=)``, which filters by distance first and can
+    evict a peak the prominence cut would have removed anyway. ``<`` (not ``<=``) keeps peaks
+    exactly ``distance`` apart, matching MATLAB's "separated by at least MinPeakDistance".
+    """
+    keep = np.ones(pos.size, dtype=np.bool_)
+    for i in np.argsort(height, kind="stable")[::-1]:  # tallest first, stable ties
+        if not keep[i]:
+            continue
+        too_close = np.abs(pos - pos[i]) < distance
+        too_close[i] = False
+        keep[too_close] = False
+    return keep
 
 
 def _sp_pchip(xi: F64, yi: F64, xq: F64) -> F64:
@@ -532,6 +580,71 @@ def mfindpeaks(x: npt.ArrayLike) -> tuple[F64, Idx]:
         return np.empty(0, dtype=np.float64), np.empty(0, dtype=np.intp)
     left = _sp_plateau_left_edges(v)
     return v[left], (left + 1).astype(np.intp)
+
+
+def mfindpeaks_opts(
+    x: npt.ArrayLike,
+    loc: npt.ArrayLike,
+    *,
+    min_prominence: float,
+    min_distance: float | None = None,
+    sort_str: Literal["none", "ascend", "descend"] = "none",
+) -> tuple[F64, Idx, F64, F64]:
+    """MATLAB ``findpeaks(x, loc, 'MinPeakProminence', p, ...)`` -> ``(pks, locs, widths, proms)``.
+
+    The four-output, explicit-location form ``Get_P_Morphology`` needs at every one of its ten
+    call sites (``Get_P_Morphology.m:92,96,102,105,122,124,254,256,291,293``). ``loc`` is the
+    X-location vector MATLAB returns positions in; the callers pass a 1-based contiguous
+    sample-index range, so ``locs`` come back in *those* coordinates, not as 0-based peak
+    offsets. The two-output call sites simply ignore ``widths``/``proms``.
+
+    Pipeline order mirrors MATLAB exactly, because scipy's does not:
+
+    1. local maxima -- reuse :func:`_sp_plateau_left_edges` (plateau -> first, endpoints never);
+    2. prominence, then the ``MinPeakProminence`` cut;
+    3. half-prominence width on the *survivors*;
+    4. ``MinPeakDistance`` (greedy, tallest-first) -- run **after** the prominence cut;
+    5. ``SortStr`` -- by peak height for ``ascend``/``descend``, by location for ``none``.
+
+    ``width``/``prom`` ride along with their peak through steps 4-5. scipy's prominence and
+    ``rel_height=0.5`` width reproduce MATLAB's to 0.0 relative error on the banked golden
+    (``tests/goldens/compat/mfindpeaks_prom.npz``); the fidelity risk is the ordering, not the
+    kernels. ``MinPeakDistance`` is measured in ``loc`` units, which is why the distance cut
+    keys on ``pos = loc[peaks]`` rather than on the raw sample offsets.
+    """
+    v = _vec(x)
+    locv = np.asarray(loc, dtype=np.float64).ravel()
+    empty_f = np.empty(0, dtype=np.float64)
+    empty_i = np.empty(0, dtype=np.intp)
+    if v.size < 3:
+        return empty_f, empty_i, empty_f, empty_f
+
+    le = _sp_plateau_left_edges(v)
+    if le.size == 0:
+        return empty_f, empty_i, empty_f, empty_f
+
+    prom, lb, rb = _sp_peak_prominences(v, le)
+    keep = prom >= min_prominence
+    le, prom, lb, rb = le[keep], prom[keep], lb[keep], rb[keep]
+    if le.size == 0:
+        return empty_f, empty_i, empty_f, empty_f
+
+    width = _sp_peak_widths(v, le, (prom, lb, rb))
+    pos = locv[le]
+
+    if min_distance is not None:
+        sel = _select_by_distance(pos, v[le], float(min_distance))
+        le, prom, width, pos = le[sel], prom[sel], width[sel], pos[sel]
+
+    if sort_str == "descend":
+        order = argsort_stable(-v[le])
+    elif sort_str == "ascend":
+        order = argsort_stable(v[le])
+    else:  # "none": location-ascending (le is already ascending; be explicit anyway)
+        order = argsort_stable(pos)
+    le, prom, width, pos = le[order], prom[order], width[order], pos[order]
+
+    return v[le], pos.astype(np.intp), width, prom
 
 
 # --------------------------------------------------------------------------------------

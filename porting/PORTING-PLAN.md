@@ -1,7 +1,8 @@
 # ECGdeli → Python: Staged Porting Plan
 
-**Status:** in progress — **Stages 0–10 complete** (Stage 10's three gates — parity, coverage,
-and clinical validation — are all green); Stages 11–12 remain. Every one of
+**Status:** in progress — **Stages 0–11 complete** (Stage 10's three gates — parity, coverage,
+and clinical validation — are all green; Stage 11's `Get_P_Morphology` is exact vs MATLAB on 749
+beat-leads across five sample rates); only **Stage 12** (public API, docs, release) remains. Every one of
 `Annotate_ECG_Multi`'s eight flags runs end to end, the full `Annotate_ExampleECG.m`
 pipeline (filter → annotate → the two feature functions) is reproduced bit-for-bit on the
 bundled example and across the 218-record corpus, and the delineation is validated against the
@@ -39,7 +40,7 @@ heading `✅ DONE`. Put the detail (what the stage found, deviations, `MExceptio
 | **8** — `P_Detection` ★ | ✅ **DONE** | 2026-07-14 | `2c190ef` | 1828/1849 exact; the 21 that differ are all measured 1-ULP near-ties, pinned exactly (E37). `'all'` runs e2e. |
 | **9** — `Check_T_Wave` + `Create_Template` | ✅ **DONE** | 2026-07-15 | `10c838a` | Both corpus-exact on 436 lead-records (Check_T_Wave FPT cols 9–12; Create_Template ×3 forms). B8/B14/B20/B21/B22 handled; B20 corpus-blind (synthetic fixture), B21+`randn` dead/untestable. Gate C banked. |
 | **10** — Features + full pipeline parity ★★ | ✅ **DONE** | 2026-07-15 | `d6cf1ef` | Both feature fns corpus-exact (222 fixtures); full example pipeline reproduced from raw + across corpus (16 near-tie records pinned, E37/E38). B25 `fixed` arm landed; B34/B35 live+tested; Gate C banked; 93% branch cov. **Clinical validation (part 3) done** — all 305 QTDB+LUDB records scored vs experts in both modes (`CLINICAL.md`); R-peak Se 99.8%/PPV ~100% on LUDB; `fixed` improves QRS/T boundary error (vindicates B9/B11), degrades P (flagged). No MATLAB. |
-| **11** — `Get_P_Morphology` | ⬜ not started | — | — | Hardest to match numerically; a leaf. |
+| **11** — `Get_P_Morphology` | ✅ **DONE** | 2026-07-15 | _pending_ | Exact vs MATLAB on 749 beat-leads × 5 rates (`PMorph` integer-exact, `Peaks` ≤1e-9); labels span `{-3..3}`. `mfindpeaks_opts` (prom/width/dist/sort, relerr 0.0), pinned FIR taps shipped + B27 `fixed` arm, FIR `filtfilt` golden-pinned. `:173` crash proved unreachable (`|` short-circuits in `if`). |
 | **12** — Public API, docs, release | ⬜ not started | — | — | — |
 
 ### Deadline-bound golden generation — ✅ COMPLETE
@@ -363,14 +364,24 @@ boundary error (vindicating B9/B11) but degrades P (flagged for a root-cause pas
 
 ---
 
-### Stage 11 — `Get_P_Morphology`
+### Stage 11 — `Get_P_Morphology` ✅ DONE
 Deliberately last: **the hardest to match numerically**, and a leaf feature nothing else depends on.
+**Done 2026-07-15** — `PMorph` integer-exact and `Peaks` ≤1e-9 vs MATLAB R2026a on 749 beat-leads
+across one record per database (250/257/360/500/1000 Hz), labels spanning `{-3..3}`. Full narrative
+in `porting/PARITY.md` (Stage 11 findings). Original scoping kept for context:
 
-- `designfilt('lowpassfir', ...)` → an FIR filter *object*. MATLAB's design (order, window/equiripple) must be reproduced or its coefficients dumped and pinned. Plan: **dump the taps from MATLAB and golden-test against them**, then reimplement. ⚠️ **B27:** both `designfilt` calls hardcode `'SampleRate', 1000` and ignore the `samplerate` argument — which makes the FIR taps record-independent, so there are only **two** tap vectors in the whole project (banked in Stage 0).
-- `padarray` → Image Processing Toolbox (available).
-- Full `findpeaks` with `'MinPeakProminence'`, `'MinPeakDistance'`, `'SortStr','descend'`, plus width/prominence outputs — `compat.mfindpeaks`-with-options is banked (Stage 1). MATLAB's width/prominence definitions differ subtly from `scipy.signal.peak_widths` (reference-level conventions). Expect this to be the fiddliest matching work in the project.
+- `designfilt('lowpassfir', ...)` → an FIR filter *object*. **Resolved by pinning:** B27 hardcodes
+  `'SampleRate', 1000`, so the taps are record-independent (two vectors, banked Stage 0); they now
+  ship bit-exact in `_matlab/processing/_fir_taps.py`. `matlab` mode uses them; `fixed` re-designs
+  at the true rate (`design_lowpass_fir`, `scipy.signal.remez`).
+- `padarray` → `compat.mpadarray` (one-sided scalar `'pre'` form).
+- Full `findpeaks` with options → `compat.mfindpeaks_opts`, ported against
+  `tests/goldens/compat/mfindpeaks_prom.npz`. The feared prominence/width divergence **did not
+  materialise (relerr 0.0)**; the real work was pipeline ordering + the X-location mapping.
 
-**Gate:** `PMorph` (integer class labels −3…3) matches exactly; `Peaks` to 1e-9.
+**Gate ✅:** `PMorph` (integer class labels −3…3) matches exactly; `Peaks` to 1e-9. Regenerate the
+goldens with `make goldens` (runs `gen_stage11_goldens`) — Tier-1 example committed, eight corpus
+records Tier-2 (`@slow`).
 
 ---
 
@@ -465,8 +476,8 @@ Stage 8  P_Detection ★                    │
 Stage 9  Check_T_Wave + Create_Template  ─┘  ✅ done
 
 Stage 10 features + FULL PIPELINE PARITY ★★  ✅ done (parity + coverage + clinical validation)
-Stage 11 Get_P_Morphology                    ← next; hardest to match; leaf
-Stage 12 API, docs, release
+Stage 11 Get_P_Morphology                    ✅ done; exact on 749 beat-leads × 5 rates
+Stage 12 API, docs, release                  ← next
 ```
 
 **Hard ordering contract** (from the MATLAB): `QRS_Detection` (writes cols 4–8) → `T_Detection` (reads 6, 8; writes 9–12) → `P_Detection` (reads 5, 6; writes 1–3). T and P do not read each other's columns, so they are independent given QRS. Stage 9's two functions are off the hot path (nothing calls them), so 9–11 may be reordered; Stage 10 is the parity milestone and Stage 12 depends on everything.

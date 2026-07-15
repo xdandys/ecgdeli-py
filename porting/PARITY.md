@@ -69,7 +69,7 @@ committed under `tests/goldens/crash/`.
 | B24 | `QRS_Detection.m:53` | `size(varargin,1)==2` is never true for a row cell → the `'mute'` option is **unreachable**. | dead |
 | B25 | `ExtractIntervalFeaturesFromFPT.m:53-85` | Hardcoded `2.*` samples→ms factor **assumes fs = 500 Hz**; wrong by 2× on the bundled 1000 Hz example. **Ported Stage 10.** The bug is that the function has **no `samplerate` argument** — it cannot know the rate, so it assumes one. The `fixed` arm adds an optional `samplerate` and uses the true `1000/fs`; on the 1000 Hz example every interval halves exactly, moving all finite non-zero entries. Measured blindness: the repair moves **118 of 222** corpus fixtures — the other 104 are **at exactly 500 Hz**, where `2.*` is already correct, so B25 is invisible there. That is why it shipped. | replicated + `fixed` |
 | B26 | `QRS_Detection.m:428` vs `Check_R_Peaks_Multi.m:237` | `donoff` is 25 ms in one and 20 ms in the other; **both comments say 20 ms**. | **fixed** |
-| **B27** | `Get_P_Morphology.m:58,226` | **NEW.** Both `designfilt` calls hardcode `'SampleRate', 1000`, ignoring the `samplerate` argument entirely. Same class as B25. | open |
+| **B27** | `Get_P_Morphology.m:58,226` | Both `designfilt` calls hardcode `'SampleRate', 1000`, ignoring the `samplerate` argument entirely. Same class as B25. | **replicated + `fixed` arm** (Stage 11): `matlab` loads the two pinned taps; `fixed` re-designs at the true rate (`_fir_taps.design_lowpass_fir`). |
 | **B28** | `Annotate_ExampleECG.m:102,110` | **NEW.** The example extracts `FPT_Cell{3,1}` and plots `ecg_filtered_isoline(:,3)` — that is **lead 3**, while the variable is named `FPT_LeadI` and the comment says Lead I. Not a library bug, but a landmine in Stage 12's "reproduce the example's figures" gate. | open |
 | **B29** | `ECG_High_Filter.m:105` | **NEW (Stage 2).** The Butterworth branch is guarded by `if case_var==1 \|\| case_var==3` — case 1 is **Smooth**, case 3 is Butterworth. So asking for the `'Smooth'` high-pass silently gets you a **Butterworth** one: ECGdeli has no smooth high-pass, and the dispatch accepts the word then ignores it. `ECG_Low_Filter` has a real three-way `switch`, which is what makes this look like an omission rather than a design. **Measured: `max\|hp_S − hp_B\| = 0.000e+00` at all five sample rates.** Consequence: `ECG_High_Low_Filter(…,'S')` is a *hybrid* — Butterworth HP + genuinely smoothed LP — and nothing in the source says so. | replicated |
 
@@ -112,6 +112,68 @@ functions on the result. 222 fixtures: 4 Tier-1 committed + 218 Tier-2.
 | 15-lead PTB record | `amp`/`intv_lw` **grow to 15 rows** — MATLAB's `zeros(12,...)` auto-grows when the write loop reaches `size(signal,2)=15`; the true row count is `max(12, n_leads)` |
 | `2.*(off-on)` when `off<on` (a missed T-off, etc.) | a **negative** double duration — 15 corpus records carry one, and `save` stores them signed, so MATLAB is **not** doing saturating `uint16` arithmetic |
 | `save -v7` of an integer-valued FPT/duration | stored as **lossless `uint16`**; signed/fractional arrays stay signed — a storage detail `loadmat` inverts, not a value change (same for every prior stage's FPT golden) |
+
+## Stage 11 findings
+
+`Get_P_Morphology` — the last MATLAB function — ported and validated **exact against MATLAB
+R2026a on all 749 beat-leads of a curated 9-record set** (`tools/matlab/gen_stage11_goldens.m`):
+one record per database, native rates **250 / 257 / 360 / 500 / 1000 Hz**, `PMorph`
+integer-exact and `Peaks` ≤ 1e-9. Between them the records reach the **full label set
+`{-3,-2,-1,0,1,2,3}`** (incartdb alone hits all seven). The Tier-1 golden (the bundled example)
+is committed; the eight corpus records are Tier-2 (`@slow`, gitignored). No end-to-end golden
+existed before — the function is a leaf and was deferred — so it was banked before the trial
+licence expired.
+
+**`compat.mfindpeaks_opts` retired the project's other top-severity risk.** The four-output
+`findpeaks(x, loc, 'MinPeakProminence', …, ['MinPeakDistance', …,] ['SortStr', …])` form is
+implemented against `tests/goldens/compat/mfindpeaks_prom.npz`. The feared MATLAB/scipy
+divergence in prominence and half-prominence width **did not materialise — measured relative
+error is 0.0** on the golden; `scipy.signal.peak_prominences` and `peak_widths(rel_height=0.5)`
+reproduce MATLAB's conventions exactly. The real fidelity work was the **pipeline ordering**
+(prominence cut *before* `MinPeakDistance`, unlike scipy's combined `find_peaks`) and the
+**X-location mapping** (`locs` come back in `loc` coordinates, not as 0-based offsets) — the
+latter guarded by a shifted-`loc` tripwire, since the golden's `loc = 1:200` makes a naive
+`peak_index + 1` accidentally correct.
+
+**B27 — replicated, with a `fixed` arm.** Both `designfilt` low-pass filters hardcode
+`'SampleRate', 1000`, so the taps are record-independent: two vectors (order 469 @15 Hz, 454
+@45 Hz), banked in Stage 0 and now shipped bit-exact in `_matlab/processing/_fir_taps.py`.
+`matlab` mode loads them regardless of `fs`; `fixed` mode re-designs the equiripple low-pass at
+the true rate (`design_lowpass_fir`, `scipy.signal.remez` + a Kaiser order estimate). The
+`fixed` arm has **no golden** (there is no ground truth for the behaviour B27 should have had),
+so it is validated two ways: the designer reproduces the pinned filter's *magnitude response*
+at fs = 1000, and `test_b27_matlab_arm_ignores_samplerate_fixed_arm_does_not` is the negative
+control — on the 500 Hz `ptbxl__00001_hr` it proves `matlab` mode reproduces the golden while
+`fixed` mode's re-designed filter changes the signal well above the parity tolerance.
+
+**`mfiltfilt` on an FIR filter (`a = [1]`, ~470 taps) is now golden-pinned** via the two
+filtered checkpoints (`signalLP` @15 Hz, `MsignalLP` @45 Hz), matching MATLAB to ~1e-15.
+
+### The `:173` crash is unreachable, because `|` short-circuits inside an `if`
+
+Line 173's polarity test is `(isnan(pks) && ~isempty(negmonopks)) | (~isempty(negmonoprom) &&
+negmonoprom/prom > 1)`. When the positive `findpeaks` finds nothing, `prom` is empty and
+`negmonoprom/prom` would be `1x0`, and `true && (1x0 logical)` throws
+**`MATLAB:nonLogicalConditional`** (measured — *not* `MATLAB:dimagree`, which is what a `0x0`
+empty gives; `findpeaks` returns a `0x1` column). But it never fires: **inside an `if`/`while`
+condition MATLAB short-circuits `|` and `&` on scalar operands** (measured), and empty `prom`
+implies `pks` is NaN, which makes the left clause true, so the right clause is never evaluated.
+The port reproduces the short-circuit and raises the same identifier on the dead path — like
+B14, modelled but unreachable. This was the bug that made the first draft raise where MATLAB
+completed; the filtered signal matched to 1.5e-15, so the divergence was purely this control
+flow.
+
+### Coverage note — the padded first-beat branch's column asymmetry is inert
+
+`:85-86` fills the pad to column 4 (QRS-onset) while the window runs to column 3 (P-offset); the
+M-shape pass (`:243-244`) uses column 4 for both. 28 of 749 beat-leads reach the padded branch
+(onset ≤ 25) and all match MATLAB. But sabotaging the biphasic pad from column 4 to column 3
+changes **nothing**: `findpeaks` reads only `[0 : off3+25]`, and both `m = col3` and `m = col4 ≥
+off3` fill that window identically, so the source's column asymmetry has **no numerical
+consequence** on this path. The M-shape padded sub-branch's column choice is likewise not
+outcome-sensitive on the corpus (reclassification to ±3 requires two balanced peaks 15-45
+samples apart, which no padded beat here produces). Documented rather than chased with a
+synthetic fixture, since the observable behaviour is provably unchanged.
 
 ## Stage 10 findings
 
@@ -1617,16 +1679,15 @@ non-positive-count* semantics, which is a correctness issue, not a precision one
 
 ### Residual gaps
 
-* **`findpeaks` with options is banked but not implemented.** `Get_P_Morphology` needs the
-  four-output form (prominence, half-prominence width, `SortStr`, `MinPeakDistance`), whose
-  conventions differ from `scipy.signal.peak_prominences`/`peak_widths`. This was the same
-  class of risk as `designfilt` — and unlike `designfilt` it had *not* been retired. The
-  ground truth is now in `tests/goldens/compat/mfindpeaks_prom.npz` and coherence-checked by
-  `test_findpeaks_with_options_golden_is_banked`. **Stage 11 must port it against that
-  golden; no MATLAB will exist by then.**
-* **`mfiltfilt` on an FIR filter is untested.** `Get_P_Morphology` calls
-  `filtfilt(designfilt_object, x)`, i.e. `a = [1]`. `_nfact` handles it (`3*(ntaps-1)`), but
-  no golden pins the result. Stage 11 should cross-check against `designfilt_taps.npz`.
+* ~~**`findpeaks` with options is banked but not implemented.**~~ **Closed (Stage 11):**
+  `compat.mfindpeaks_opts` ports the four-output form (prominence, half-prominence width,
+  `SortStr`, `MinPeakDistance`) against `tests/goldens/compat/mfindpeaks_prom.npz` — measured
+  relative error 0.0 on prominence and width. The feared MATLAB/scipy divergence did not
+  materialise; the fidelity work was pipeline ordering and the X-location mapping (see Stage 11
+  findings).
+* ~~**`mfiltfilt` on an FIR filter is untested.**~~ **Closed (Stage 11):** the two FIR-filtered
+  checkpoints (`signalLP`/`MsignalLP`) are golden-pinned in `tests/goldens/stage11/`, matching
+  MATLAB to ~1e-15 (`test_filtered_checkpoint_parity`).
 * **`fspecial_gaussian` is golden-tested only in the `[n,1]` column form.** `Notch_Filter.m:65`
   uses the `[1,lg]` row. The kernel is symmetric so the values are identical, but it is
   asserted by construction, not by measurement.

@@ -12,6 +12,7 @@ from ecgdeli._matlab.processing.extract_amplitude_features_from_fpt import (
 from ecgdeli._matlab.processing.extract_interval_features_from_fpt import (
     ExtractIntervalFeaturesFromFPT,
 )
+from ecgdeli._matlab.processing.get_p_morphology import Get_P_Morphology
 from ecgdeli._matlab.processing.l_operator import l_operator
 from ecgdeli._matlab.processing.p_detection import P_Detection
 from ecgdeli._matlab.processing.qrs_detection import QRS_Detection
@@ -32,6 +33,7 @@ __all__ = [
     "Create_Template",
     "ExtractAmplitudeFeaturesFromFPT",
     "ExtractIntervalFeaturesFromFPT",
+    "Get_P_Morphology",
     "P_Detection",
     "QRS_Detection",
     "Remove_PQRS",

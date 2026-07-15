@@ -301,6 +301,83 @@ def test_findpeaks_with_options_golden_is_banked(golden) -> None:  # type: ignor
         assert np.all(g[key] > 0), f"{key}: half-prominence widths must be positive"
 
 
+@pytest.mark.parametrize(
+    ("variant", "kwargs"),
+    [
+        ("prom", {"sort_str": "none"}),  # findpeaks(x, loc, 'MinPeakProminence', 0.005)
+        ("desc", {"sort_str": "descend"}),  # + 'SortStr','descend'
+        ("dist", {"min_distance": 15, "sort_str": "descend"}),  # + 'MinPeakDistance',15
+    ],
+)
+def test_mfindpeaks_opts(golden, variant, kwargs) -> None:  # type: ignore[no-untyped-def]
+    """Stage 11's findpeaks-with-options, ported against the banked MATLAB golden.
+
+    The generation is ``gen_compat_goldens.m:144-152``: ``prom_*`` has no ``SortStr`` (so it
+    is location-ascending), ``desc_*`` adds ``'SortStr','descend'``, ``dist_*`` adds
+    ``'MinPeakDistance',15``. All four outputs are load-bearing in ``Get_P_Morphology``
+    (``prom``/``wd`` feed the ``PromRel``/``WidthRel`` biphasic ratios), so all four are
+    checked -- ``locs`` exactly, the floats at the module tolerance (measured error is 0.0).
+    """
+    g = golden("compat/mfindpeaks_prom")
+    x = g["x"].ravel().astype(float)
+    loc = g["loc"].ravel().astype(np.int64)
+    pks, locs, w, prom = compat.mfindpeaks_opts(x, loc, min_prominence=0.005, **kwargs)
+
+    np.testing.assert_array_equal(locs, g[f"{variant}_locs"].ravel().astype(int))
+    np.testing.assert_allclose(pks, g[f"{variant}_pks"].ravel(), rtol=RTOL, atol=ATOL)
+    np.testing.assert_allclose(w, g[f"{variant}_w"].ravel(), rtol=RTOL, atol=ATOL)
+    np.testing.assert_allclose(prom, g[f"{variant}_prom"].ravel(), rtol=RTOL, atol=ATOL)
+
+
+def test_mfindpeaks_opts_returns_locs_in_x_coordinates(golden) -> None:  # type: ignore[no-untyped-def]
+    """The #1 correctness guard: ``locs`` live in ``loc``'s frame, not as 0-based offsets.
+
+    ``Get_P_Morphology.m:122`` immediately slices ``invsignalLP(locs(index):xRange(end))`` with
+    the returned location, so a port that handed back raw peak indices would corrupt every
+    downstream window. Shift ``loc`` by a constant and the locations must shift with it while
+    the peak values, widths and prominences stay put.
+    """
+    g = golden("compat/mfindpeaks_prom")
+    x = g["x"].ravel().astype(float)
+    loc = g["loc"].ravel().astype(np.int64)
+
+    _, base_locs, base_w, base_prom = compat.mfindpeaks_opts(x, loc, min_prominence=0.005)
+    _, shifted_locs, w, prom = compat.mfindpeaks_opts(x, loc + 1000, min_prominence=0.005)
+
+    np.testing.assert_array_equal(shifted_locs, base_locs + 1000)
+    np.testing.assert_allclose(w, base_w, rtol=RTOL, atol=ATOL)
+    np.testing.assert_allclose(prom, base_prom, rtol=RTOL, atol=ATOL)
+
+
+def test_mfindpeaks_opts_ordering_and_distance(golden) -> None:  # type: ignore[no-untyped-def]
+    """SortStr sorts by HEIGHT (not location); MinPeakDistance runs on the prominence set.
+
+    ``'descend'`` must yield strictly descending peak heights, ``'none'`` strictly ascending
+    locations. ``MinPeakDistance 15`` drops loc 152 (12 away from the taller 140) but keeps
+    140 -- proving the greedy runs tallest-first on the already-prominence-filtered peaks.
+    """
+    g = golden("compat/mfindpeaks_prom")
+    x = g["x"].ravel().astype(float)
+    loc = g["loc"].ravel().astype(np.int64)
+
+    desc_pks, _, _, _ = compat.mfindpeaks_opts(x, loc, min_prominence=0.005, sort_str="descend")
+    np.testing.assert_array_equal(desc_pks, np.sort(desc_pks)[::-1])
+
+    _, none_locs, _, _ = compat.mfindpeaks_opts(x, loc, min_prominence=0.005, sort_str="none")
+    assert np.all(np.diff(none_locs) > 0), "sort_str='none' must be location-ascending"
+
+    _, dist_locs, _, _ = compat.mfindpeaks_opts(
+        x, loc, min_prominence=0.005, min_distance=15, sort_str="descend"
+    )
+    dist_set = set(dist_locs.tolist())
+    assert 140 in dist_set and 152 not in dist_set
+    assert dist_locs.size == 4
+
+    # The prominence cut rejects the 6th (loc 99) peak the bare form keeps.
+    assert compat.mfindpeaks(x)[1].size == 6
+    assert none_locs.size == 5
+
+
 # --------------------------------------------------------------- resampling & filtering
 
 
