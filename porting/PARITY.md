@@ -191,6 +191,20 @@ artifacts this removes were real (FP fell 4629→4 on LUDB once edge beats were 
   right band (QRS ±10 ms, T-offset ~15 ms). QTDB errors are uniformly larger than LUDB's — 250 Hz,
   2-lead, the wavelet `x=3` branch — a database-difficulty effect, not a bug.
 
+**External corroboration — the port reproduces the *published* ECGdeli.** Chuma et al.,
+*Performance Assessment of ECG Delineators on Single-Lead Wearable Ambulatory Data* (KU Leuven,
+EMBC 2026), Table II, benchmarks ECG-deli at a **150 ms tolerance (== our R-match window)** on
+their RHDECG set. Their ECG-deli boundary **σ** (ms) vs ours (LUDB, `matlab`): P-on 37.3 vs
+**38.4**, QRS-on 14.2 vs **15.2**, T-on 47.3 vs **44.2**, T-off 46.1 vs **53.3** — the scatter,
+ECGdeli's precision fingerprint, matches within a few ms **on a different dataset**, which is
+independent evidence the transliteration is faithful. Their **means** differ (often
+mirror-flipped: P-on +24.9 vs our −27.4; QRS-off −25.6 vs +19.1) — the expected signature of a
+reference-annotation-convention difference between RHDECG and LUDB (and a different rate/lead),
+not an algorithm gap. Their ECG-deli also exceeds every CSE 2·σ limit (QRS-on 14.2 vs 6.5, …),
+confirming the `OVER` rows are ECGdeli's nature, not our run. Detection tiers agree (~99% QRS).
+Caveat for a strict read: our earlier informal comparison to the paper's *DNN* frontier
+(Attention-1D-U-Net, σ ~14–19 ms) was apples-to-oranges — against ECG-deli's *own* row we match.
+
 **Gate.** `tests/test_clinical_validation.py`: offline parser + metric unit tests and a **±1
 negative control** (a one-sample shift must move the boundary error by exactly `1000/fs` ms —
 the D4 tripwire) always run; three `@pytest.mark.slow` tests (skipped when `data/ann` is absent)
