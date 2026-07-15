@@ -144,10 +144,11 @@ def _b16_clamp_column() -> int:
 
 
 def _b17_continue_matches_entry() -> bool:
-    """B17: `:224`'s entry test and `:227`'s continue test are **contradictory**.
+    """B17: `:227`'s retry loop had a ``fixed`` arm; **Stage 10 retracted it.**
 
-    With ``A = not(is a valid minimum)`` and ``B = not(is a valid maximum)`` -- and at most
-    one of those can be false at a time -- the two predicates are::
+    The defect: `:224`'s entry test and `:227`'s continue test are **contradictory**. With
+    ``A = not(is a valid minimum)`` and ``B = not(is a valid maximum)`` -- and at most one of
+    those can be false at a time -- the two predicates are::
 
         candidate    A      B     :224 `and(A,B)`    :227 `xor(A,B)`
         valid min    F      T         false              true
@@ -161,14 +162,31 @@ def _b17_continue_matches_entry() -> bool:
     ``[on, off]`` are never rejected -- 92 beats across 51 of 300 leads. The interval is
     decorative.
 
-    The ``fixed`` arm reuses `:224`'s predicate as the ``while`` test, which is the only
+    The ``fixed`` arm (Stage 8) reused `:224`'s predicate as the ``while`` test -- the only
     reading under which the author's own comment ("while we have not found a correct maximum
-    or minimum continue search") is true. **Its output has no ground truth**: it resurrects a
-    loop that has never executed anywhere, on any record, in any version of this toolbox. The
-    *predicate* is defensible; the *result* is unvalidatable. Said plainly, because a fix that
-    cannot be checked against MATLAB is a hypothesis wearing a fix's clothes.
+    or minimum continue search") is true -- and shipped it while flagging the result as
+    **unvalidatable**: "a fix that cannot be checked against MATLAB is a hypothesis wearing a
+    fix's clothes." Stage 10's clinical run against the LUDB experts supplied the missing
+    ground truth and the hypothesis **failed**. Under ``take_wt_max = 1`` (the live pipeline's
+    default), the resurrected loop fires ~103k iterations and drives P-onset error from
+    **-27 to -80 ms** and P-peak from **+5 to -45 ms** vs the cardiologist marks -- dragging
+    P onset/offset with the peak, because the template block centres on it (`:334`). The cause
+    is a signal mismatch the corpus could never expose: under ``take_wt_max = 1``, ``search_p``
+    returns the *wavelet* maximum verbatim (`:436-438`) and never refines it, so the loop's
+    accept-test -- ``_b17_predicates`` on ``d_filteredsignal`` -- judges each candidate against
+    a **different signal** than the one it was ranked on (``sum_sig``). Wavelet maxima seldom
+    coincide with clean filtered-signal extrema, so the loop rejects the strongest P candidate
+    on most beats and walks the list (`:239`) or collapses to the window midpoint (`:230-237`).
+
+    So B17 joins B48/B12/B32/B41: **replicated, documented, no ``fixed`` arm.** This returns
+    ``False`` in *both* production modes -- ``matlab`` is byte-identical (it was already
+    ``False`` there, so parity is untouched), and ``fixed`` no longer engages the loop, which
+    recovers P to ``matlab`` levels while keeping every QRS/T ``fixed`` gain. The
+    resurrected-loop code path stays live in :func:`_b17_continue` so Gate C's sabotage row
+    can still flip it and prove the gate notices. Localisation: `porting/CLINICAL.md` and the
+    Stage 10 findings in PARITY (the B47-family was the wrongly-accused prime suspect).
     """
-    return not strict_matlab()
+    return False
 
 
 def _b18_block_local() -> bool:
@@ -798,7 +816,10 @@ def _b17_continue(row: F64, d_filteredsignal: F64, on_i: float) -> bool:
     """`:227`: ``xor(A, B) && p >= on(i)`` -- true only while the candidate **is** an extremum.
 
     Which is the exact opposite of the entry test, and why the loop body runs on 0 of 3230
-    corpus beats. The ``fixed`` arm reuses the entry predicate; see B17.
+    corpus beats. The ``fixed`` arm that reused the entry predicate was **retracted in Stage
+    10** (see :func:`_b17_continue_matches_entry`); the ``xor`` branch below is now the
+    behaviour in *both* production modes, and the ``and`` branch is reachable only through
+    Gate C's sabotage.
     """
     a, b = _b17_predicates(row, d_filteredsignal)
     if _b17_continue_matches_entry():

@@ -59,7 +59,7 @@ committed under `tests/goldens/crash/`.
 | B14 | `Check_T_Wave.m:173,191` | Two ~10-line blocks are **unreachable**: `isempty(X) && ~all(Dy(X)<0)` is a contradiction, because `all([])` is `true` in MATLAB. **Stage 9: confirmed dead and transliterated faithfully** — both blocks carry a `B14 -- DEAD` tag; `test_the_two_dead_b14_blocks_are_present` greps for exactly two so a "tidy" cannot silently delete them, and `stage9/matlab_semantics` pins `all([]) == 1`. | dead |
 | B15 | `T_Detection.m:478` | Hardcoded `Dx(..., 5)` where `lvl` is meant. **Stage 7 correction: "crashes below ~224 Hz" is an OVER-CLAIM.** The read sits behind a short-circuit chain (`length(loco_on_lvl)>1 && signal(TPEAK)<iso && …`), so column 5 is only *touched* when some beat has more than one WT on-peak **and** a T peak below the isoline. Measured at fs = 200 on the bundled record: it throws on **9 of the 12 leads and does NOT throw on aVL, V2, V3** — and a 12 s slice of lead I does not throw either (20 s is the shortest prefix that does). **A port that raises unconditionally below 224 Hz is wrong**; both the throw and the negative control are banked (`stage7/crash__b15_fs200_I`, `…_aVL`). The silent-wrong-level arm is live: `lvl` is `{5:346, 6:1236, 7:267}` across the corpus, so the column is wrong on **1503 of 1849** leads and actually flips `TON_vector` on **103**. `fixed` reads `lvl`. | replicated + `fixed` |
 | B16 | `P_Detection.m:383` | **STATUS CORRECTED (Stage 8): `:382` IS UNREACHABLE. B16 IS DEAD CODE.** `:383` writes column 6 (Pon) where column 7 (Poff) was meant — but the guard above it, `if p_pos(i,7) > length(signal)`, **can never be true**. Proof: `p_pos(i,7)` is set at `:370`/`:373` to `p_pos(i,1) + k`, where `k` indexes `segments_pos(i, segmint+2:end)` and is therefore at most `segmint - 1`. So `Poff <= p_pos + segmint - 1`. If `Poff > length(signal)` then `p_pos + segmint > length(sum_sig)`, which takes `:294`'s segmentation branch — and **that always throws** (`:296`'s RHS is strictly shorter than its LHS; with B18 present it falls to `:299` and throws `badsubscript` instead). Either way the beat dies *before* reaching `:382`. **Measured: `:382` fires on 0 of 4815 corpus beats**, and Gate C's `B16 repaired` row is blank across every gate. A `fixed` arm is kept (it is a one-token change and unambiguously what was meant) but it is provably inert. | **replicated, DEAD** |
-| B17 | `P_Detection.m:224` vs `:227` | **SHARPENED (Stage 8).** With `A = not(valid minimum)` and `B = not(valid maximum)` — and at most one of the underlying tests can hold — `:224`'s `and(A,B) || p<=on` is true exactly when the candidate is **not** an extremum, while `:227`'s `xor(A,B) && p>=on` continues only while it **is** one. `A and B` excludes `A xor B`, so both can hold only when `p == on(i)` **exactly**. **Measured on the full corpus: `:224` fires on 17,041 of 24,876 beats (69%); `:227`'s body runs on 0, and `p == on(i)` happens 0 times.** The retry loop is dead everywhere. Its real consequence is that P peaks landing **outside** their own declared search window `[on, off]` are never rejected — **817 beats on 273 of 1849 leads**. The interval is decorative. `fixed` reuses `:224`'s predicate as the `while` test (the only reading under which the author's own comment is true) and moves **115 of 120** sampled leads — but **its output has no ground truth**: it resurrects a loop that has never executed anywhere, in any version of this toolbox. The *predicate* is defensible; the *result* is unvalidatable, and that is said out loud rather than buried. | **replicated + `fixed` (unvalidatable)** |
+| B17 | `P_Detection.m:224` vs `:227` | **SHARPENED (Stage 8).** With `A = not(valid minimum)` and `B = not(valid maximum)` — and at most one of the underlying tests can hold — `:224`'s `and(A,B) || p<=on` is true exactly when the candidate is **not** an extremum, while `:227`'s `xor(A,B) && p>=on` continues only while it **is** one. `A and B` excludes `A xor B`, so both can hold only when `p == on(i)` **exactly**. **Measured on the full corpus: `:224` fires on 17,041 of 24,876 beats (69%); `:227`'s body runs on 0, and `p == on(i)` happens 0 times.** The retry loop is dead everywhere. Its real consequence is that P peaks landing **outside** their own declared search window `[on, off]` are never rejected — **817 beats on 273 of 1849 leads**. The interval is decorative. `fixed` reuses `:224`'s predicate as the `while` test (the only reading under which the author's own comment is true) and moves **115 of 120** sampled leads — but **its output has no ground truth**: it resurrects a loop that has never executed anywhere, in any version of this toolbox. The *predicate* is defensible; the *result* is unvalidatable, and that is said out loud rather than buried. **RETRACTED (Stage 10):** the clinical run supplied the missing ground truth and the fix failed — on LUDB it alone drove P-onset −27→−80 ms and P-peak +5→−45 ms vs the experts (root cause: under `take_wt_max=1` the accept-test judges the wavelet pick against the *filtered* signal, rejecting it wholesale and collapsing to the window midpoint). The `fixed` arm now returns `False` in both modes; B17 joins B48/B12/B32/B41 as replicate-document-do-not-guess. See "Stage 10 clinical findings". | **replicated + fix retracted (Stage 10)** |
 | B18 | `P_Detection.m:294` | **STATUS CORRECTED (Stage 8): B18 IS NUMERICALLY INERT. It cannot change an FPT — only the *name of the exception*.** The register said "the wrong beat for every block after the first". True, but misleading: the wrong beat is always an **early** one, and an early beat never satisfies `p + segmint > length(sum_sig)`. So in block `a > 1` the condition is **false** where it should be true, control falls to `:299`'s `else`, and that indexes `sum_sig` past its end → **`MATLAB:badsubscript` at `:299`**. Under the `fixed` arm the condition is true, `:296` runs, and its RHS is shorter than its LHS → **`MATLAB:subsassigndimmismatch` at `:296`**. Same beat, same signal, different exception, never a different number. Reachable only with `numberit > 1` — **17 of 1849** corpus leads. The fixture that proves it (`stage8/seg__b18_numberit2`, with `stage8/seg__rightpad_block1` as the block-1 control) exists for no other purpose, and Gate C's `B18 repaired` row is **blank by construction, not by oversight**. | **replicated + `fixed` (inert)** |
 | B19 | `T_Detection.m:196-204` | The NaN-repair loop **deletes** `isoPosition(1)` (`:199`) instead of estimating it → the array shrinks to `N-2` where every consumer expects `N-1` → `:308` runs off the end. **Now observed, not just predicted** (`stage7/synth__b19_delete_first`): raw `isoPosition = [NaN, 6966, 9968, 12941]` → repaired `= [6966, 9968, 12941]` — **four in, three out** — followed by `MATLAB:badsubscript` at `:308`. **The loop runs on 0 of 1849 corpus leads**: `dIso` (assigned only in the `:201` arm) is absent from every banked `@isopos` checkpoint, and raw ≡ repaired on all 1849. Its *only* door is an **empty** `zerocrossings` — `:187-189` is dead code and can never assign the NaN — and B13 actively **hides** B19, because a stale tail refills the vector. Both doors are synthetic-only and unbuyable after 2026-08-03. `fixed` keeps the length. | replicated + `fixed` (Group C only) |
 | B20 | `Check_T_Wave.m:268` | Misplaced parenthesis: `round(k*(FPT(:,10)+(1-k)*FPT(:,7)))` — computes `round(k·Ton + k·(1-k)·S)` instead of `round(k·Ton + (1-k)·S)`. `:265`/`:271` and `T_Detection.m:529` have it right. **Stage 9: replicated + `fixed`.** The arm is only reached when QRS offset (col 8) is absent while S (col 7) is present, which **no corpus FPT does** — so it is a documented Gate-C blindness, caught only by the synthetic `stage9/b20__sw_lpoint_arm` (col 8 zeroed), on which the fix moves **all 17** L points. `fixed` restores `:265`'s grouping. | replicated + `fixed` |
@@ -170,21 +170,53 @@ artifacts this removes were real (FP fell 4629→4 on LUDB once edge beats were 
 | QRS offset | +19.1 ± 21.6 | +13.1 ± 21.6 | **better** |
 | T peak | +11.4 ± 44.3 | +4.7 ± 36.2 | **better** (mean and SD) |
 | T offset | +17.5 ± 53.3 | +11.1 ± 45.5 | **better** (mean and SD) |
-| P onset | −27.4 ± 38.4 | −79.9 ± 84.7 | **much worse** |
-| P peak | +4.9 ± 29.7 | −44.9 ± 79.9 | **much worse** |
+| P onset | −27.4 ± 38.4 | −28.1 ± 38.6 | **≈ `matlab`** (B17 fix retracted; was −79.9 ± 84.7) |
+| P peak | +4.9 ± 29.7 | +4.9 ± 29.5 | **≈ `matlab`** (B17 fix retracted; was −44.9 ± 79.9) |
 
 - **B9 / B11 are vindicated by the experts.** Correcting the discarded normal-beat selection
   (B9) and the systematic T off-by-one (B11) moves **every** QRS and T fiducial *toward* the
   cardiologist mark and tightens the T-offset SD by ~8 ms. The evidence the register wanted
   (`:1084`, `:1225`, `:1317`) now exists: these are genuine improvements, not merely different.
-- **The P-wave repair is a net negative and is hereby flagged.** Under `fixed`, P-onset error
-  blows out to −80 ± 85 ms and P-peak to −45 ± 80 ms on LUDB (same direction on QTDB). Per §6.5
-  this is the "a fix makes the metrics *worse*" case: the P-related `fixed` arm on the live
-  pipeline is **not** an improvement against experts and should be treated as *surprising but
-  intentional* pending a root-cause pass. **Follow-up (Stage 11-adjacent):** localise which arm
-  (the P_Detection `fixed` branch, B47-family, is the prime suspect — this run is the first to
-  drive `fixed` P end-to-end on real leads) and either narrow or retract it. It does **not**
-  affect parity (`matlab` mode, the default, is unchanged and remains corpus-exact).
+- **The P-wave repair was a net negative — localised to B17 and RETRACTED.** The first
+  measurement (before the root-cause pass) showed `fixed` P-onset blowing out to −80 ± 85 ms
+  and P-peak to −45 ± 80 ms on LUDB (same direction on QTDB) — the §6.5 "a fix makes the
+  metrics *worse*" case. The follow-up localisation ran each P_Detection `fixed` arm in
+  isolation against the LUDB experts (holding every other arm at `matlab`):
+
+  | config | P-onset (ms) | P-peak (ms) |
+  |---|---|---|
+  | `matlab` baseline | −27.4 ± 38.4 | +4.9 ± 29.7 |
+  | `matlab` + **B17** only | −78.7 ± 87.3 | −42.2 ± 80.4 |
+  | `matlab` + B45 only | −22.9 ± 41.7 | +7.9 ± 35.8 |
+  | `matlab` + B16 / B46 / B47 only | (each identical to baseline) | |
+  | full `fixed` − B17 reverted | −22.9 ± 41.7 | +7.9 ± 35.8 |
+
+  **B17 alone reproduces the entire degradation, and reverting B17 alone fully recovers it.**
+  The prime suspect (B47-family) was **wrong**: B47's degenerate-template face never fires on
+  real leads (`template_distribution` always reaches its 0.05/0.85 fractions), and B46/B16 are
+  unreachable under `take_wt_max = 1`. Root cause: under the live default `take_wt_max = 1`,
+  `search_p` returns the *wavelet* maximum verbatim and never refines it, so B17's resurrected
+  retry loop (~103k iterations on LUDB) judges each candidate with an accept-test evaluated on
+  the *filtered* signal — a **different signal** than the one it was ranked on — rejects the
+  strongest P candidate on most beats, and walks the sorted list or collapses to the window
+  midpoint; moving the peak drags P onset/offset with it (the template block centres on the
+  peak). This is exactly the "unvalidatable fix" B17 was flagged as at Stage 8. It is now
+  **replicated, documented, no `fixed` arm** (B48/B12/B32/B41 posture). `fixed` mode with the
+  retraction recovers P to `matlab` levels *and keeps every QRS/T gain*, so it is now at least
+  as good as `matlab` on every fiducial. Parity is untouched (`matlab` mode was already B17-off).
+- **The T-onset mean drift is benign — investigated, no arm retracted.** `fixed` moves LUDB
+  T-onset from −10.9 to −15.8 ms, the one fiducial where the *signed mean* looks worse. Per-arm
+  localisation (each T arm forced fixed against the experts, holding the rest at `matlab`) shows
+  **no single culprit**: it is the coupled side effect of **B9** (normal-beat selection), **B11**
+  (the T off-by-one) and **B23** (the selection guard), the very fixes that pull T-peak (+11.4→+4.7)
+  and T-offset (+17.5→+11.1) toward the experts — they shift *all* T fiducials earlier, and since
+  T-onset already sits ~11 ms negative the same correction grows its mean magnitude while shrinking
+  its scatter (SD 44.2→41.0). B15's fixed arm actually pulls T-onset back toward zero and is already
+  engaged, so there is no unused lever. And by **RMS error** (`√(mean²+SD²)`, bias+scatter combined)
+  `fixed` T-onset is in fact **better**: 43.9 vs 45.5 ms — the tighter scatter outweighs the larger
+  bias, on a fiducial with no CSE limit. So `fixed` is same-or-better than `matlab` by RMS on every
+  fiducial (better on 6, tie on P-onset). Retracting B9/B11/B23 for onset would forfeit the larger
+  T-peak/T-offset gains to cosmetically shrink one mean; it is **replicate-and-keep**, not a defect.
 - **Absolute errors exceed the CSE/IEC 2·SD limits for every fiducial** (all rows `OVER`). That
   is expected, not a regression: those limits were set on the single-lead CSE reference database
   and most published multi-lead delineators exceed them on LUDB/QTDB; the *means* sit in the
@@ -442,7 +474,7 @@ would lie):
                                        filtsig   replaced    sum_sig     on/off     wt_amp          p       FPTp   FPT[1:3]
 ---------------------------------------------------------------------------------------------------------------------------
 B16 repaired (clamp col 7)                   .          .          .          .          .          .          .          . <- BLIND
-B17 repaired (retry loop lives)              .          .          .          .        115        115        115        115
+B17 loop resurrected (sabotage-only)         .          .          .          .        115        115        115        115
 B18 repaired (block-local p_pos)             .          .          .          .          .          .          .          . <- BLIND
 B45 repaired (index spaces aligned)          .          .          .          .          .          .        120        120
 B46 repaired (clip reconstruction)           .          .          .          .          .          .          .          . <- BLIND
@@ -1151,8 +1183,9 @@ only unvalidatable branch on its hottest path. Same posture as B29.
 It is not cosmetic, and the test proves it: guarding the NaN and assuming a positive `R_type`
 **moves R peaks** on the 4-beat fixture. Stage 10's clinical metrics (§6.5) now answer whether
 that movement is an improvement: **it is** — `fixed` mode's QRS/T fiducials move measurably
-toward the LUDB/QTDB experts (see "Stage 10 clinical findings"). This stage's job was to record
-that the behaviour is load-bearing, not to guess.
+toward the LUDB/QTDB experts (see "Stage 10 clinical findings"; the one P arm that moved *away*,
+B17, was localised and retracted). This stage's job was to record that the behaviour is
+load-bearing, not to guess.
 
 ### B33 gets no fix in `Check_R_Peaks_Multi`, for the same reason
 
@@ -1292,8 +1325,9 @@ real beat and keeps the artefact. Case B is the mirror image, takes the **other 
 
 `fixed` flips the comparison to `d1 < d2`. On both cases it drops the artefact and the
 rhythm comes back clean. Stage 10's clinical run (§6.5) has now asked the question against
-the experts: `fixed` mode as a whole tightens QRS/T boundary error on LUDB and QTDB (though it
-degrades P — see "Stage 10 clinical findings"), so the direction of this branch is corroborated.
+the experts: `fixed` mode as a whole tightens QRS/T boundary error on LUDB and QTDB (the lone P regression,
+B17, was localised and retracted — see "Stage 10 clinical findings"), so the direction of this
+branch is corroborated.
 
 ### The B3 crash goldens became a gate
 

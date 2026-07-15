@@ -125,7 +125,10 @@ def _naive_dsearchn(pts: Any, qry: Any) -> Any:
 SABOTAGES: list[tuple[str, list[tuple[str, Any]]]] = [
     # ---- (a) replicated defects, repaired one at a time.
     ("B16 repaired (clamp col 7)", [("_b16_clamp_column", lambda: 7)]),
-    ("B17 repaired (retry loop lives)", [("_b17_continue_matches_entry", lambda: True)]),
+    # B17's fixed arm was RETRACTED in Stage 10 (clinical: it degrades P). This row is now a
+    # sabotage-only deviation from the matlab baseline -- resurrecting the loop must still be
+    # noticed by a gate, which is exactly what keeps the retracted path honest.
+    ("B17 loop resurrected (sabotage-only)", [("_b17_continue_matches_entry", lambda: True)]),
     ("B18 repaired (block-local p_pos)", [("_b18_block_local", lambda: True)]),
     ("B45 repaired (index spaces aligned)", [("_b45_align_index_spaces", lambda: True)]),
     ("B46 repaired (clip reconstruction)", [("_b46_search_p_clip", lambda: True)]),
