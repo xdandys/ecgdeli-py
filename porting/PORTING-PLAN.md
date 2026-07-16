@@ -1,12 +1,15 @@
 # ECGdeli → Python: Staged Porting Plan
 
-**Status:** in progress — **Stages 0–11 complete** (Stage 10's three gates — parity, coverage,
-and clinical validation — are all green; Stage 11's `Get_P_Morphology` is exact vs MATLAB on 749
-beat-leads across five sample rates); only **Stage 12** (public API, docs, release) remains. Every one of
+**Status:** ✅ **COMPLETE — all Stages 0–12 done (v0.9.0).** Stage 10's three gates — parity,
+coverage, and clinical validation — are all green; Stage 11's `Get_P_Morphology` is exact vs
+MATLAB on 749 beat-leads across five sample rates; and Stage 12 shipped the 0-based public API
+(`annotate()` / `filter_ecg()` / the `FPT` dataclass), finalized the docs, machine-enforced the
+coverage gate, and reproduced the example's figures — no `±1` anywhere. Every one of
 `Annotate_ECG_Multi`'s eight flags runs end to end, the full `Annotate_ExampleECG.m`
 pipeline (filter → annotate → the two feature functions) is reproduced bit-for-bit on the
 bundled example and across the 218-record corpus, and the delineation is validated against the
-QTDB + LUDB cardiologist annotations (`porting/CLINICAL.md`).
+QTDB + LUDB cardiologist annotations (`porting/CLINICAL.md`). PyPI publish and a port-specific
+repository URL are deliberately deferred (no public repo yet).
 
 **Target:** `ecgdeli-py` — a faithful, numerically validated Python port of
 [ECGdeli](https://github.com/KIT-IBT/ECGdeli) (KIT-IBT), MATLAB ECG delineation toolbox.
@@ -41,7 +44,7 @@ heading `✅ DONE`. Put the detail (what the stage found, deviations, `MExceptio
 | **9** — `Check_T_Wave` + `Create_Template` | ✅ **DONE** | 2026-07-15 | `10c838a` | Both corpus-exact on 436 lead-records (Check_T_Wave FPT cols 9–12; Create_Template ×3 forms). B8/B14/B20/B21/B22 handled; B20 corpus-blind (synthetic fixture), B21+`randn` dead/untestable. Gate C banked. |
 | **10** — Features + full pipeline parity ★★ | ✅ **DONE** | 2026-07-15 | `d6cf1ef` | Both feature fns corpus-exact (222 fixtures); full example pipeline reproduced from raw + across corpus (16 near-tie records pinned, E37/E38). B25 `fixed` arm landed; B34/B35 live+tested; Gate C banked; 93% branch cov. **Clinical validation (part 3) done** — all 305 QTDB+LUDB records scored vs experts in both modes (`CLINICAL.md`); R-peak Se 99.8%/PPV ~100% on LUDB; `fixed` improves QRS/T boundary error (vindicates B9/B11), degrades P (flagged). No MATLAB. |
 | **11** — `Get_P_Morphology` | ✅ **DONE** | 2026-07-15 | `8a9616d` | Exact vs MATLAB on 749 beat-leads × 5 rates (`PMorph` integer-exact, `Peaks` ≤1e-9); labels span `{-3..3}`. `mfindpeaks_opts` (prom/width/dist/sort, relerr 0.0), pinned FIR taps shipped + B27 `fixed` arm, FIR `filtfilt` golden-pinned. `:173` crash proved unreachable (`|` short-circuits in `if`). |
-| **12** — Public API, docs, release | ⬜ not started | — | — | — |
+| **12** — Public API, docs, release | ✅ **DONE** | 2026-07-16 | `PENDING` | 0-based facade (`cfe5972`, bit-identical to raw `_matlab`, max\|Δ\|=0) + docs/coverage-gate/`0.9.0` metadata. Gate green: ruff/format/`mypy --strict` clean, 682 passed, cov 94% (`fail_under=90`), example reproduces figures no `±1`, `check-size` OK. PyPI + port repo URL deferred. |
 
 ### Deadline-bound golden generation — ✅ COMPLETE
 
@@ -385,7 +388,14 @@ records Tier-2 (`@slow`).
 
 ---
 
-### Stage 12 — Public API, docs, release
+### Stage 12 — Public API, docs, release ✅ DONE
+**Done 2026-07-16** — the 0-based facade shipped in part 1 (`cfe5972`, verified bit-identical to
+the raw `_matlab` call sequence, `max|Δ|=0`); part 2 finalized the docs, machine-enforced the
+coverage gate (`fail_under=90`), bumped the release metadata to `0.9.0`/Beta, and confirmed the
+example reproduces its figures with no `±1`. PyPI publish and a port-specific repository URL are
+deferred (no public repo yet; `Homepage` stays on upstream). Full note in `porting/PARITY.md`
+(Stage 12 findings). Original scoping kept for context:
+
 `ecgdeli.annotate(signal, fs)`, `filter_ecg()`, the `FPT` dataclass — **0-based throughout (D4)**, snake_case, full type coverage, docstrings carrying the MATLAB provenance. The README must state the indexing convention prominently and show the `to_matlab()` escape hatch, since anyone arriving from the MATLAB toolbox will expect 1-based and needs to be told once, loudly, that they won't get it.
 
 Port `Annotate_ExampleECG.m` to a script/notebook and reproduce its figures. ⚠️ **B28:** the example extracts `FPT_Cell{3,1}` and plots `ecg_filtered_isoline(:,3)` — **lead 3** — while naming the variable `FPT_LeadI`; reproduce lead 3, not lead 1. `README`, `PARITY.md` finalized, `CITATION.cff` carried over, GPL-3.0 inherited from upstream. Publish to PyPI.
@@ -477,7 +487,7 @@ Stage 9  Check_T_Wave + Create_Template  ─┘  ✅ done
 
 Stage 10 features + FULL PIPELINE PARITY ★★  ✅ done (parity + coverage + clinical validation)
 Stage 11 Get_P_Morphology                    ✅ done; exact on 749 beat-leads × 5 rates
-Stage 12 API, docs, release                  ← next
+Stage 12 API, docs, release                  ✅ done (v0.9.0; 0-based facade, docs, gate)
 ```
 
 **Hard ordering contract** (from the MATLAB): `QRS_Detection` (writes cols 4–8) → `T_Detection` (reads 6, 8; writes 9–12) → `P_Detection` (reads 5, 6; writes 1–3). T and P do not read each other's columns, so they are independent given QRS. Stage 9's two functions are off the hot path (nothing calls them), so 9–11 may be reordered; Stage 10 is the parity milestone and Stage 12 depends on everything.

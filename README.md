@@ -5,17 +5,22 @@ A faithful, numerically validated Python port of [**ECGdeli**](https://github.co
 full filtering and processing pipeline: fiducial-point detection and wave
 delineation for P, QRS and T.
 
-**Status: Stage 0 complete.** The validation rig is built; no algorithm has been
-ported yet. See [`porting/PORTING-PLAN.md`](porting/PORTING-PLAN.md) for the
-staged plan and [`porting/PARITY.md`](porting/PARITY.md) for the bug register.
+**Status: complete (v0.9.0).** All twelve porting stages are done — the full
+filtering and P/QRS/T delineation pipeline, the 0-based public API, and the
+`Get_P_Morphology` feature layer. Parity is validated bit-for-bit against MATLAB
+R2026a across the corpus, and the delineation is validated clinically against the
+QTDB and LUDB cardiologist annotations (see
+[`porting/CLINICAL.md`](porting/CLINICAL.md)). The staged plan is in
+[`porting/PORTING-PLAN.md`](porting/PORTING-PLAN.md) and the full bug register in
+[`porting/PARITY.md`](porting/PARITY.md).
 
 ---
 
 ## What "faithful" means here
 
-ECGdeli's MATLAB source contains ~28 real defects — off-by-ones, discarded
-computations, unreachable branches, a hardcoded sample rate. This port
-**replicates them bit-for-bit by default.**
+ECGdeli's MATLAB source contains dozens of real defects — off-by-ones, discarded
+computations, unreachable branches, a hardcoded sample rate — catalogued as
+B1–B48 in the register. This port **replicates them bit-for-bit by default.**
 
 That is not deference. It is what gives every stage an objective pass/fail gate:
 a MATLAB golden file. Silently "fixing" a bug during translation would destroy
@@ -119,7 +124,7 @@ tools/
     gen_*.m            the golden generators
 porting/
   PORTING-PLAN.md   the staged plan
-  PARITY.md         the bug register (B1-B28) and deviation log
+  PARITY.md         the bug register (B1-B48) and deviation log
   original/         the ECGdeli MATLAB source (git submodule)
 ```
 

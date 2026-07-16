@@ -1,6 +1,6 @@
 [project]
 name = "ecgdeli"
-version = "0.0.0"
+version = "0.9.0"
 description = "A faithful, numerically validated Python port of the KIT-IBT ECGdeli MATLAB ECG delineation toolbox"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -9,7 +9,7 @@ license-files = ["LICENSE"]
 authors = [{ name = "Daniel Strnad" }]
 keywords = ["ecg", "delineation", "qrs", "electrocardiography", "biosignal"]
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 4 - Beta",
     "Intended Audience :: Science/Research",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -98,3 +98,14 @@ markers = [
     "slow: Tier-2/Tier-3 goldens; requires `make goldens-deep` / `make goldens-broad`",
     "matlab: requires a live MATLAB license",
 ]
+
+# ---------------------------------------------------------------- coverage
+# The Stage 12 gate (PORTING-PLAN.md §7) requires >90% branch coverage on the
+# processing layer. `fail_under` makes that machine-enforced: CI already runs
+# `pytest --cov=ecgdeli`, and this turns a regression below 90% into a red build
+# instead of a silently-drifting number.
+[tool.coverage.run]
+source = ["ecgdeli"]
+
+[tool.coverage.report]
+fail_under = 90

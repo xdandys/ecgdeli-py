@@ -95,6 +95,34 @@ committed under `tests/goldens/crash/`.
 
 ---
 
+## Stage 12 findings
+
+The public 0-based facade (`api.py`, `fpt.py`, the flat `__init__.py`) shipped in Stage 12
+part 1 (`cfe5972`) and was verified **bit-identical to the raw `_matlab` call sequence** on both
+`decimate` paths (LUDB 500 Hz `r=1`, bundled PTB 1000 Hz `r=2`): filtered signal, consensus FPT
++ all 12 per-lead `FPT_Cell`, and P-morphology labels all match, `max|Δ| = 0`. Part 2 (this
+close) added the release scaffolding only — **no new numerical surface, and therefore no new
+MATLAB golden was needed** (nothing was bought against the 2026-08-03 trial deadline; there was
+nothing to buy). The facade is a coordinate adapter over already-validated cores, so its one
+load-bearing risk is a stray `±1`, and that is guarded in-tree, not by a golden:
+`tests/test_api.py::test_annotate_introduces_no_shift` asserts the facade FPTs equal
+`FPT.from_matlab(raw_core_output)` cell-for-cell — the D4 tripwire (E14: a round-trip cannot
+prove the shift; a negative control can).
+
+- **Gate — all green.** `ruff` + `ruff format --check` clean; `mypy --strict` clean (37 files);
+  `pytest -m "not slow"` 682 passed / 1 xfailed; coverage **94%**, now machine-enforced at
+  `fail_under = 90` (`[tool.coverage.report]`) so a regression reddens CI instead of drifting;
+  `make check-size` 13.2/16 MiB.
+- **Example reproduces the figures.** `examples/annotate_example_ecg.py` runs from the installed
+  package (needs the `examples` extra for matplotlib), annotates the bundled record (197 beats),
+  writes the three figures, and prints per-lead P morphology — **indexing the signal directly
+  with 0-based facade positions, no `±1` anywhere**. `--lead 2` reproduces **B28** (the
+  `FPT_LeadI`-named lead-III plot) exactly.
+- **Release metadata:** version `0.9.0`, Development Status Beta. PyPI publish and a
+  port-specific repository URL were deliberately deferred (no public repo yet; `Homepage` stays
+  on upstream KIT-IBT). See the deviation table (`D-fpt-*`) for where the facade departs from
+  MATLAB on purpose.
+
 ## Verified against MATLAB during Stage 10
 
 The two feature functions are **off the hot path** — only `Annotate_ExampleECG.m` calls them, at
