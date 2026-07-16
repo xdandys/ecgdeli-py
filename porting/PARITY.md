@@ -95,6 +95,34 @@ committed under `tests/goldens/crash/`.
 
 ---
 
+## R4a taxonomy
+
+Refactor stage R4a classifies every register entry by its **disposition** — orthogonal to the
+`Status` column above (which records what the bug *is*). The machine-checked map lives in
+`tests/register.toml [taxonomy]`; the `class` here is its human-readable twin. R4a removes the
+`dead`, `inert`, and `latent` sets — each proven bit-identical against the frozen R0 oracle
+(`tests/goldens/oracle/`, **both** fidelity modes) before removal — and leaves `output-affecting`
+switchable (R4c owns the surviving registry). F1 holds: the default stays `"matlab"`.
+
+| class | meaning | R4a action | bugs |
+|---|---|---|---|
+| `dead` | provably cannot execute under any input (guard is a contradiction or a hardcoded constant) | **deleted** | B2, B12, B14, B16, B17, B21, B24, B37 |
+| `inert` | sabotage-only toggle; its `fixed` arm moves **0** corpus leads (synthetic / direct-call only) | **collapsed** to the single `"matlab"` path | B13, B18, B19, B20, B48 |
+| `latent` | replicated behaviour reachable only via a direct/public call the pipeline never makes (the oracle cannot see it) | **deleted**, guarded by the reachability proof above | B1, B31, B33 |
+| `output-affecting` | moves corpus numbers, or repairs a crash into a value | **kept switchable** (R4c) | B3–B7b, B9, B11, B15, B22, B23, B25–B27, B30, B38, B44–B47 |
+| `replicated` | reproduced bit-for-bit, no `fixed` arm | none | B8, B10, B29, B32, B34–B36, B39–B43 |
+| `open` | not a library defect | none | B28 |
+
+The reachability proofs the `dead`/`latent` deletions rest on stay in the register rows above
+(B2 below-throw, B12 empty-`find`, B14 `all([])==true`, B16 `:382`-unreachable, B17 dead-retry,
+B21 `quantile(·,0.15)<=max`, B24 `size(varargin,1)==2`, B31 upstream-`unique`, B33 caller-supplied
+FPT, B37 col-13-hardcoded-0) — they are the evidence, not narrative, and are preserved per the
+frozen-vocabulary gate. B33 is the one judgement call: it has no toggle and removing it clamps the
+window unconditionally, changing matlab-mode crash-parity on a caller-supplied FPT the pipeline
+never emits — deleted under Aggressive scope, but reclassify-and-keep if the proof ever weakens.
+
+---
+
 ## Clinical validation — the `matlab`-vs-`fixed` verdict
 
 Full report: `porting/CLINICAL.md` (`make clinical`). The pipeline runs on all 305 QTDB + LUDB
