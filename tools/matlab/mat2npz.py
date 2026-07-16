@@ -51,6 +51,8 @@ ROUTES: dict[str, tuple[Path, bool]] = {
     "filtering": (FULL / "filtering", False),
     "deep": (FULL / "deep", False),
     "broad": (FULL / "broad", False),
+    # R0b: the full-record LUDB+QTDB clinical sweep (pristine, FPT+features only).
+    "broad_clinical": (FULL / "broad_clinical", False),
 }
 SKIP = {"inert"}  # scratch output of the G-instr-2 run
 

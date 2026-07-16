@@ -120,6 +120,27 @@ stage4-coverage: ## Tally which Stage-4 branches the deep sweep actually reached
 mat2npz: ## Convert build/mat/**.mat -> compressed .npz + MANIFEST.json
 	$(PY) tools/matlab/mat2npz.py $(MATDIR)
 
+.PHONY: goldens-clinical
+goldens-clinical: ## R0b: bank the full-record LUDB+QTDB MATLAB oracle (pristine, deadline 2026-08-03)
+	$(PY) tools/matlab/prepare_clinical.py
+	$(MATLAB) -batch "addpath('tools/matlab'); gen_goldens('pristine','data/manifest.clinical.json','$(MATDIR)/broad_clinical')"
+	$(MAKE) mat2npz
+
+# ---------------------------------------------------------------- regression oracle (R0a)
+# The characterization net the refactor runs against: freeze the current Python output, then require
+# every later stage to reproduce it. No MATLAB. See porting/REFACTOR-PLAN.md (R0a).
+.PHONY: oracle
+oracle: ## Freeze the committed Tier-1 oracle (one record per (db, fs), both modes, self-contained)
+	$(PY) tools/freeze_oracle.py --tier committed --force
+
+.PHONY: oracle-full
+oracle-full: ## Freeze the full gitignored oracle (218 corpus + 305 clinical, both modes)
+	$(PY) tools/freeze_oracle.py --tier full --records all --jobs $$(nproc)
+
+.PHONY: oracle-check
+oracle-check: ## Run the regression net incl. the @slow R0b MATLAB cross-check
+	$(UV) run pytest tests/test_regression.py -m 'slow or not slow'
+
 # ---------------------------------------------------------------- corpus
 .PHONY: corpus
 corpus: ## Download every pinned record and verify its SHA-256
