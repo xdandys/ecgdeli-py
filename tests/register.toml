@@ -85,14 +85,17 @@ b30_repair_tier1 = "0 of 5"
 #                       hardcoded constant); deleted in R4a.
 #   inert            -- a sabotage-only toggle whose fixed arm moves 0 corpus leads (synthetic /
 #                       direct-call only); collapsed to the single "matlab" path in R4a.
-#   latent           -- replicated behaviour reachable only via a direct/public call the pipeline
-#                       never makes; deleted in R4a, guarded by the PARITY reachability proof (the
-#                       oracle cannot see it).
+#   latent           -- (empty) the R4a candidates B1/B31/B33 turned out to be replicated
+#                       behaviour genuinely reachable via a direct/public call (not the pipeline).
+#                       Removing them would change public-API behaviour and break F1/F3, so R4a
+#                       kept them and reclassified them `replicated`. See porting/PARITY.md.
 #   output-affecting -- moves corpus numbers, or repairs a crash into a value; the switch is KEPT
 #                       (R4c owns the surviving registry). Untouched by R4a.
 #   replicated       -- reproduced bit-for-bit, no fixed arm, no R4a action.
 #   open             -- not a library defect.
-B1 = "latent"
+# B1/B31/B33 were R4a `latent` candidates but are reachable replicated crash-parity via the
+# public API (direct calls / caller-supplied FPT); kept and reclassified `replicated` in R4a.
+B1 = "replicated"
 B2 = "dead"
 B3 = "output-affecting"
 B4 = "output-affecting"
@@ -123,9 +126,9 @@ B27 = "output-affecting"
 B28 = "open"
 B29 = "replicated"
 B30 = "output-affecting"
-B31 = "latent"
+B31 = "replicated"
 B32 = "replicated"
-B33 = "latent"
+B33 = "replicated"
 B34 = "replicated"
 B35 = "replicated"
 B36 = "replicated"

@@ -108,18 +108,29 @@ switchable (R4c owns the surviving registry). F1 holds: the default stays `"matl
 |---|---|---|---|
 | `dead` | provably cannot execute under any input (guard is a contradiction or a hardcoded constant) | **deleted** | B2, B12, B14, B16, B17, B21, B24, B37 |
 | `inert` | sabotage-only toggle; its `fixed` arm moves **0** corpus leads (synthetic / direct-call only) | **collapsed** to the single `"matlab"` path | B13, B18, B19, B20, B44 (rides B13's arm) |
-| `latent` | replicated behaviour reachable only via a direct/public call the pipeline never makes (the oracle cannot see it) | **deleted**, guarded by the reachability proof above | B1, B31, B33 |
+| `latent` | *(empty)* the candidates below proved reachable via the public API, so they are `replicated`, not deletable | **kept** | — |
 | `output-affecting` | moves corpus numbers, or repairs a crash into a value | **kept switchable** (R4c) | B3–B7b, B9, B11, B15, B22, B23, B25–B27, B30, B38, B45–B47 |
-| `replicated` | reproduced bit-for-bit, no `fixed` arm | none | B8, B10, B29, B32, B34–B36, B39–B43, B48 |
+| `replicated` | reproduced bit-for-bit, no `fixed` arm | none | B1, B8, B10, B29, B31–B36, B39–B43, B48 |
 | `open` | not a library defect | none | B28 |
 
-The reachability proofs the `dead`/`latent` deletions rest on stay in the register rows above
-(B2 below-throw, B12 empty-`find`, B14 `all([])==true`, B16 `:382`-unreachable, B17 dead-retry,
-B21 `quantile(·,0.15)<=max`, B24 `size(varargin,1)==2`, B31 upstream-`unique`, B33 caller-supplied
-FPT, B37 col-13-hardcoded-0) — they are the evidence, not narrative, and are preserved per the
-frozen-vocabulary gate. B33 is the one judgement call: it has no toggle and removing it clamps the
-window unconditionally, changing matlab-mode crash-parity on a caller-supplied FPT the pipeline
-never emits — deleted under Aggressive scope, but reclassify-and-keep if the proof ever weakens.
+The reachability proofs the `dead` deletions rest on stay in the register rows above (B2
+below-throw, B12 empty-`find`, B14 `all([])==true`, B16 `:382`-unreachable, B17 dead-retry,
+B21 `quantile(·,0.15)<=max`, B24 `size(varargin,1)==2`, B37 col-13-hardcoded-0) — they are the
+evidence, not narrative, and are preserved per the frozen-vocabulary gate.
+
+**Group C (B1, B31, B33) — kept, not deleted.** The Aggressive scope initially listed these for
+deletion, but they are not dead code: each is replicated behaviour genuinely reachable through the
+**public API** (a direct multi-channel call for B1's `Sync_Class` throw; a direct `Check_Small_RR`
+call with a duplicate-R FPT for B31's value-based `removed_index`; a caller-supplied FPT into
+`Check_R_Peaks_Multi` for B33's unclamped ±WB window). Removing any of them would *change*
+public-API behaviour — inventing an undefined result (B1), or silently applying an unvalidated fix
+(B31 position-based lookup, B33 clamp) — which the R0 oracle cannot verify (it only covers the
+pipeline) and which breaks **F1** (bug-for-bug default) and **F3** (MException replication inside
+the core under `"matlab"`). The in-source comments say so outright (B31: *"a position-based
+`np.setdiff1d` here would be a behaviour change, not a cleanup"*). So R4a keeps all three and
+reclassifies them `replicated`; the precondition guards that keep them latent from the *pipeline*
+(`test_b31_is_unreachable_from_sync_beats`, `test_column_13_is_always_zero`, `test_b2_is_dead_code`
+enumerating Sync_Channels' exits) stay in place.
 
 ---
 
