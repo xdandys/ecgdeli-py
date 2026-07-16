@@ -357,12 +357,11 @@ def test_b31_is_unreachable_from_sync_beats() -> None:
 def test_column_13_is_always_zero() -> None:
     """B37 is latent, and this is why: ``:142`` hard-codes the class column to 0.
 
-    ``:168`` permutes only columns 1-12, leaving column 13 in ``M``'s original order. That is
-    a real defect of the same copy-paste lineage as B2 -- and it **cannot bite in
-    Sync_Beats**, because a permutation of a column of zeros is the identity. Only
-    ``Sync_Channels`` ever writes a class, and it cannot run (B1).
-
-    So B37 is not a missing fixture, it is an impossibility. Pin the reason, not the bug.
+    MATLAB permutes only columns 1-12, leaving column 13 in ``M``'s original order -- a real
+    defect of the same copy-paste lineage as B2, which **cannot bite in Sync_Beats** because a
+    permutation of a column of zeros is the identity. Only ``Sync_Channels`` ever writes a class,
+    and it cannot run (B1). R4a therefore permutes the full row (identical output); this test
+    guards the column-13-is-0 premise that makes that safe. Pin the reason, not the bug.
     """
     for name in UNIT_CASES:
         cells, fs, _, _ = _unit(name)

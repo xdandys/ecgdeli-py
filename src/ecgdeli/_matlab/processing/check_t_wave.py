@@ -16,20 +16,19 @@ Registered defects, with fidelity toggles:
   instead of ``TPOS_vector(Ind_QRS_normal(i))``; the rhythmically-normal selection survives only
   as a count. ``fixed`` repairs the leaf read (mirroring ``t_detection._t_type``); here the
   repair is unambiguous.
-- **B14:** two ~10-line blocks are unreachable -- ``isempty(I_ext2) && ~all(Dy_wave(I_ext2)<0)``
-  is a contradiction, since ``all([])`` is ``true`` in MATLAB. Transliterated faithfully so the
-  branch tally sees them; never fires. Do not "fix" them.
+- **B14:** two ~10-line blocks were unreachable -- ``isempty(I_ext2) && ~all(Dy_wave(I_ext2)<0)``
+  is a contradiction, since ``all([])`` is ``true`` in MATLAB. R4a removed them (the proof lives
+  in the register, porting/PARITY.md); each arm now enters directly at the empty-``I_ext2`` case.
 - **B20:** a misplaced parenthesis, ``round(k*(FPT(:,10)+(1-k)*FPT(:,7)))``, in the S-wave
-  L-point arm; the T-onset+QRS-offset and T-onset+R arms group it correctly. ``fixed`` restores
-  the intended grouping.
+  L-point arm; the T-onset+QRS-offset and T-onset+R arms group it correctly. Replicated
+  bit-for-bit; its inert ``fixed`` arm was collapsed to this single path in R4a.
 - **E27:** the Poincare score's ``*1/sqrt(2)*`` is a division; inherited from
   :func:`~ecgdeli._matlab.processing._shared.poincare_score`.
 
 A reader must not:
 
 - **Fuse the two ``_tpeak`` polarity arms.** They mirror each other, but ``max``/``min`` and
-  ``<``/``>`` swap with the polarity, and the dead B14 block must stay per arm so the branch
-  tally counts both.
+  ``<``/``>`` swap with the polarity, so a fused arm would invert on one branch.
 - **Make ``Dx`` a matrix.** Unlike ``T_Detection``, this file retains only wavelet level ``x``, a
   single vector; every ``Dx(k)`` here is a 1-D index.
 """
@@ -252,7 +251,7 @@ def _tpeak(
     """Returns ``(TPEAK_vector, TON_vector, TOFF_vector)``.
 
     ``TON``/``TOFF`` are only *seeded* here (the out-of-range fallback); the real onset/offset are
-    written by :func:`_delineate`. Both arms carry the dead B14 block.
+    written by :func:`_delineate`.
     """
     TPEAK_vector: F64 = np.zeros(n_beats)
     TON_vector: F64 = np.zeros(n_beats)
@@ -276,15 +275,13 @@ def _tpeak(
             TPEAK_vector[i - 1] = TPOS_vector[i - 1]
             continue
 
-        amplitude, order = msort(Dy_wave[I_ext - 1])  # ascending; order 1-based into I_ext.
+        _amplitude, order = msort(Dy_wave[I_ext - 1])  # ascending; order 1-based into I_ext.
         I_ext_sorted = I_ext[order - 1]  # MATLAB `I_ext(index)`.
         pos2 = (I_ext_sorted >= L_width - w140) & (I_ext_sorted <= L_width + w140)
         I_ext2 = I_ext_sorted[pos2]  # == I_ext(index(pos2)).
 
         positive = T_type > 0  # NaN > 0 is False.
-        tpeak_rel = _tpeak_pick(
-            Dy_wave, I_ext, I_ext_sorted, amplitude, order, pos2, I_ext2, L_width, positive
-        )
+        tpeak_rel = _tpeak_pick(Dy_wave, I_ext_sorted, I_ext2, L_width, positive)
         TPEAK_vector[i - 1] = tpeak_rel + TPOS_vector[i - 1]
 
     return TPEAK_vector, TON_vector, TOFF_vector
@@ -292,35 +289,24 @@ def _tpeak(
 
 def _tpeak_pick(
     Dy_wave: F64,
-    I_ext: Idx,
     I_ext_sorted: Idx,
-    amplitude: F64,
-    order: Idx,
-    pos2: np.ndarray,
     I_ext2: Idx,
     L_width: int,
     positive: bool,
 ) -> float:
     """The window-relative offset (``... - L_width``) of the refined T peak.
 
-    The two arms (positive, negative) are mirror images: the first B14 block is dead in both, the
-    ``elseif`` fires when ``I_ext2`` is empty, and the ``else`` takes the strongest same-signed
-    peak. Kept separate on purpose (see the module docstring).
+    The two arms (positive, negative) are mirror images: the ``if`` fires when ``I_ext2`` is
+    empty, and the ``else`` takes the strongest same-signed peak. Kept separate on purpose (the
+    two arms invert; see the module docstring). MATLAB's dead first branch (B14) was removed in
+    R4a, taking the ``I_ext``/``amplitude``/``order`` arguments that only fed it.
     """
-    center_val = float(Dy_wave[L_width - 1])  # `Dy_wave(L_width)`
-
     if positive:
-        if I_ext2.size == 0 and not np.all(Dy_wave[I_ext2 - 1] < 0):  # B14 -- DEAD.
-            pos_correction = I_ext[order[amplitude >= center_val] - 1] - L_width
-            return _closest_to_zero(pos_correction)
         if I_ext2.size == 0 and np.all(Dy_wave[I_ext2 - 1] < 0):  # fires when empty.
             return _closest_to_zero(I_ext_sorted - L_width)
         a = int(np.argmax(Dy_wave[I_ext2 - 1]))
         return float(I_ext2[a] - L_width)
     else:
-        if I_ext2.size == 0 and not np.all(Dy_wave[I_ext2 - 1] > 0):  # B14 -- DEAD.
-            pos_correction = I_ext[order[amplitude <= center_val] - 1] - L_width
-            return _closest_to_zero(pos_correction)
         if I_ext2.size == 0 and np.all(Dy_wave[I_ext2 - 1] > 0):  # fires when empty.
             return _closest_to_zero(I_ext_sorted - L_width)
         a = int(np.argmin(Dy_wave[I_ext2 - 1]))

@@ -102,15 +102,12 @@ def QRS_Detection(signal: ArrayLike, samplerate: float, *varargin: str) -> F64:
     Raises:
         MatlabUndefinedError: for a signal under 4 s (B7 -- the specified behaviour).
     """
-    flag_posR = False
-    if varargin:
-        if varargin[0] == "peaksQRS":
-            flag_posR = True
-
-        # PARITY(B24): MATLAB's `size(varargin,1)` on a 1xN cell is always 1, so the 'mute'
-        # spelling is dead code and only `varargin{1} == 'm'` can mute. `mute` gates nothing
-        # but `disp`, which the port does not do, so it is accepted and discarded.
-        _mute = varargin[0] == "m"
+    # PARITY(B24): MATLAB's documented 'mute' spelling is dead -- `size(varargin,1)` on a 1xN cell
+    # is always 1, so only `varargin{1} == 'm'` could mute, and mute gates nothing but `disp`,
+    # which the port does not do. So any option other than 'peaksQRS' is accepted and discarded.
+    # R4a dropped the inert `_mute` read; the behaviour is pinned by
+    # test_b24_the_mute_option_cannot_be_spelled.
+    flag_posR = bool(varargin) and varargin[0] == "peaksQRS"
 
     sig = np.asarray(signal, dtype=np.float64)
     if sig.ndim > 2 or sig.size == 0 or (sig.ndim == 2 and min(sig.shape) != 1):

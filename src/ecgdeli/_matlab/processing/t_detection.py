@@ -69,10 +69,6 @@ _TOFF_INIT = np.nan
 #: The second baseline pass runs over the 750 ms baseline, not the signal. ``False`` = MATLAB.
 _BASELINE2_FROM_SIGNAL = False
 
-#: B12 has no ``fixed`` arm: the search interval is provably empty, so there is no MATLAB
-#: behaviour to repair. This substitutes the fixed 0.4 s window, the only defined alternative.
-_B12_USE_FIXED_WINDOW = False
-
 
 def _b9_use_selection() -> bool:
     """B9: index MP/SP by ``Ind_QRS_normal(i)`` instead of the bare loop counter."""
@@ -278,12 +274,11 @@ def _tpos(
             if i == 1 or fpt[i - 1, 5] - fpt[i - 2, 5] >= nxt:
                 right = fpt[i - 1, 7] + mround(0.4 * samplerate)
             else:
-                # PARITY(B12): the midpoint to the PREVIOUS R -- before `left`. Always empty.
-                right = (
-                    fpt[i - 1, 7] + mround(0.4 * samplerate)
-                    if _B12_USE_FIXED_WINDOW
-                    else mround(0.5 * (fpt[i - 2, 5] + fpt[i - 1, 5]))
-                )
+                # PARITY(B12): the right bound is the midpoint to the PREVIOUS R, which lies
+                # before `left`, so the interval is always empty and control always falls to the
+                # fallback cascade below. There is no MATLAB fixed-window arm to be faithful to;
+                # R4a removed the inert _B12_USE_FIXED_WINDOW constant that guarded a would-be fix.
+                right = mround(0.5 * (fpt[i - 2, 5] + fpt[i - 1, 5]))
         else:
             right = mround(0.5 * (fpt[i - 1, 5] + fpt[i, 5]))
 

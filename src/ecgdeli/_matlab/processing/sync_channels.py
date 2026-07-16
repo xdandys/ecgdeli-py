@@ -12,7 +12,8 @@ before ``Sync_Class`` would be called); no beat clears the vote (``isempty(M)`` 
 
 That enumeration settles B2 -- the ``sort(M(:,3))`` that sorts by P-offset where R was meant.
 It is not an open bug but dead: it sits below both the throw and the empty return, so no input
-reaches it. Transliterated below anyway, unreachable and marked, as the evidence. See E26.
+reaches it. R4a removed the transliterated block; the reachability proof lives in the register
+(porting/PARITY.md) and in :func:`test_b2_is_dead_code`, which enumerates the three exits. See E26.
 """
 
 from __future__ import annotations
@@ -23,14 +24,11 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from ecgdeli._errors import MatlabUndefinedError
-from ecgdeli._matlab.processing.check_position_ecg_waves import Check_Position_ECG_Waves
-from ecgdeli._matlab.processing.check_small_rr import Check_Small_RR
-from ecgdeli.compat import F64, argsort_stable, mmedian, mround
+from ecgdeli.compat import F64, mmedian, mround
 
 #: Identical to Sync_Beats'.
 _TIME_LIMIT_MS = 100.0
 _VOTING_THRESHOLD = 0.5
-_MIN_BEATS = 3
 
 _N_COLUMNS = 13
 _R_COLUMN = 5
@@ -56,9 +54,6 @@ def Sync_Channels(FPT_Cell: Sequence[ArrayLike], samplerate: float) -> tuple[F64
     # Reached before Sync_Class can be. One of the two exits that work.
     if n_channels == 1:
         return cells[0], [cells[0]]
-
-    M: list[F64] = []
-    synced: list[list[F64]] = [[] for _ in range(n_channels)]
 
     for n in range(n_channels):
         rows = cells[n].shape[0]
@@ -97,45 +92,12 @@ def Sync_Channels(FPT_Cell: Sequence[ArrayLike], samplerate: float) -> tuple[F64
                 # fidelity flag. Same posture as B29 and B32.
                 raise MatlabUndefinedError("MATLAB:UndefinedFunction", _SYNC_CLASS_MESSAGE)
 
-    # Everything below is UNREACHABLE. Kept, not deleted -- see the module docstring. The only
-    # way out of the loop without throwing is `M` empty, so the `isempty(M)` guard always fires
-    # and everything past it (where B2 lives) can never execute.
-
-    # The second exit that works.
-    if len(M) == 0:
-        return np.zeros((0, _N_COLUMNS)), [np.zeros((0, _N_COLUMNS)) for _ in range(n_channels)]
-
-    fpt_synced: F64 = np.asarray(M, dtype=np.float64)  # pragma: no cover
-    cell_arrays: list[F64] = [np.asarray(r, dtype=np.float64) for r in synced]  # pragma: no cover
-
-    # PARITY(B2): dead code -- see the module docstring.  # pragma: no cover
-    #
-    # The source sorts by ``M(:,3)`` (the P-wave offset) where both siblings sort by column 6
-    # (R peak), and never applies the permutation to FPT_Synced -- Sync_Beats' permuting
-    # assignment was deleted from this copy, leaving only its trailing comment. The `unique`
-    # below then recomputes `ind` from the unsorted table while the cell arrays are already
-    # permuted, so the two outputs lose all row correspondence. Transliterated exactly,
-    # unreachable; no golden exists and none can.
-    ind = argsort_stable(fpt_synced[:, 2])  # pragma: no cover
-    cell_arrays = [c[ind, :] for c in cell_arrays]  # pragma: no cover
-
-    _, uniq = np.unique(fpt_synced[:, _R_COLUMN], return_index=True)  # pragma: no cover
-    uniq = np.sort(uniq)  # pragma: no cover
-    fpt_synced = fpt_synced[uniq, :]  # pragma: no cover
-    cell_arrays = [c[uniq, :] for c in cell_arrays]  # pragma: no cover
-
-    fpt_synced, removed_index = Check_Small_RR(fpt_synced, fs)  # pragma: no cover
-    if removed_index.size > 0:  # pragma: no cover
-        cell_arrays = [np.delete(c, removed_index - 1, axis=0) for c in cell_arrays]
-
-    fpt_synced, remove = Check_Position_ECG_Waves(fpt_synced)  # pragma: no cover
-    if remove.size > 0:  # pragma: no cover
-        cell_arrays = [np.delete(c, remove - 1, axis=0) for c in cell_arrays]
-
-    if fpt_synced.shape[0] < _MIN_BEATS:  # pragma: no cover
-        return np.zeros((0, _N_COLUMNS)), [np.zeros((0, _N_COLUMNS)) for _ in range(n_channels)]
-
-    return fpt_synced, cell_arrays  # pragma: no cover
+    # The loop either throws (B1: a passing vote calls the undefined ``Sync_Class``) or falls
+    # through with no beat ever accepted -- so this empty return is the only reachable post-loop
+    # path. MATLAB's transliterated sort/unique/Check_Small_RR block (B2, sorting by P-offset
+    # where R was meant) sat below here, unreachable below the throw, and was removed in R4a.
+    # See porting/PARITY.md.
+    return np.zeros((0, _N_COLUMNS)), [np.zeros((0, _N_COLUMNS)) for _ in range(n_channels)]
 
 
 def _as_table(c: ArrayLike) -> F64:

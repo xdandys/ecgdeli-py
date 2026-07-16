@@ -6,11 +6,12 @@ Reads FPT column 6 (R peak) only; returns ``(Template, posRpeak, ampRpeak, Templ
 
 Registered defects: B8 -- the documented default call ``Create_Template(sig, fs, FPT)`` is
 unrunnable (empty varargin becomes a char array and brace-indexing throws). B21 -- a dead,
-out-of-bounds column index, unreachable because ``any(T2>=Th)`` is always true. The ``randn``
-path -- a random template when no beat is rhythmically normal (untestable-by-golden; its
-scalar outputs are still deterministic). B22 -- the QRS ``Template_matrix`` is never de-meaned.
-E27 -- the ``1/sqrt(2)`` rotation is a division, inherited from ``poincare_score``; do not
-re-spell it. Do not "fix" B21/randn/B22: all are behind the fidelity flag or dead branches.
+out-of-bounds column index, unreachable because ``any(T2>=Th)`` is always true; R4a removed its
+transliterated ``else``. The ``randn`` path -- a random template when no beat is rhythmically
+normal (untestable-by-golden; its scalar outputs are still deterministic). B22 -- the QRS
+``Template_matrix`` is never de-meaned. E27 -- the ``1/sqrt(2)`` rotation is a division,
+inherited from ``poincare_score``; do not re-spell it. Do not "fix" randn/B22: both are behind
+the fidelity flag or a random path.
 """
 
 from __future__ import annotations
@@ -48,16 +49,6 @@ def _b22_demean_matrix() -> bool:
     return not strict_matlab()
 
 
-def _b21_columns_by_beat_number() -> bool:
-    """B21: indexes ``Matrix_ecg`` columns with FPT beat numbers, out of bounds.
-
-    Dead code -- ``any(T2>=Th)`` is always true, so the ``else`` never runs. ``matlab``
-    replicates the buggy indexing (raising ``badsubscript`` if reached); ``fixed`` averages
-    every column. The flag exists only for the sabotage matrix.
-    """
-    return strict_matlab()
-
-
 def Create_Template(
     signal: ArrayLike, samplerate: float, FPT: ArrayLike, *varargin: object
 ) -> tuple[F64, int, float, F64]:
@@ -78,7 +69,7 @@ def Create_Template(
     Raises:
         MatlabValueError: the signal is not a vector, or the type string is unrecognised.
         MatlabError: **B8** -- the empty-``varargin`` default call.
-        MatlabIndexError: **B21** -- if the dead branch is ever reached.
+        MatlabIndexError: ``MATLAB:badsubscript`` on a fewer-than-3-beat FPT (no length guard).
     """
     sig = np.asarray(signal, dtype=np.float64)
     if sig.ndim > 1 and min(sig.shape) != 1:
@@ -214,12 +205,11 @@ def Create_Template(
         for i in range(T2.size):
             T2[i] = l_operator(Matrix_ecg[:, i], Template)
         Th = mquantile(T2, 0.15)
+        # PARITY(B21): the `else` here is unreachable -- Th = quantile(T2, 0.15) <= max(T2), so
+        # any(T2 >= Th) is always true. MATLAB's else (``Matrix_ecg`` indexed by beat number,
+        # which runs off the end and raises badsubscript) was removed in R4a; see porting/PARITY.md.
         if np.any(T2 >= Th):
             Template = np.asarray(Matrix_ecg[:, T2 >= Th].mean(axis=1))
-        else:
-            # PARITY(B21): dead -- `any(T2>=Th)` is always true. The `matlab` arm replicates
-            # the out-of-bounds column index.
-            Template = _mean_columns_by_beat_number(Matrix_ecg, Preselected_Beats_Index)
         if j == nit:
             Th = mmax2(mquantile(T2, 0.2), 0.75)
             if np.any(T2 >= Th):
@@ -268,21 +258,3 @@ def Create_Template(
         posRpeak = int(L1 + 1)
 
     return Template, posRpeak, ampRpeak, np.asarray(Template_matrix, dtype=np.float64)
-
-
-def _mean_columns_by_beat_number(Matrix_ecg: F64, Preselected_Beats_Index: Idx) -> F64:
-    """The B21 branch, with MATLAB's bounds check. See :func:`_b21_columns_by_beat_number`.
-
-    ``Matrix_ecg`` has ``len(Preselected_Beats_Index)`` columns, but the beat numbers used to
-    index them reach up to ``size(FPT,1)``, so any past the column count runs off the end and
-    MATLAB raises ``badsubscript``. A bare NumPy fancy-index would wrap or raise less usefully.
-    """
-    if not _b21_columns_by_beat_number():
-        return np.asarray(Matrix_ecg.mean(axis=1))  # sabotage-only "fix": average every column
-    ncols = Matrix_ecg.shape[1]
-    if Preselected_Beats_Index.max(initial=0) > ncols:
-        raise MatlabIndexError(
-            "MATLAB:badsubscript",
-            f"Index exceeds the number of array elements. Index must not exceed {ncols}.",
-        )
-    return np.asarray(Matrix_ecg[:, Preselected_Beats_Index - 1].mean(axis=1))

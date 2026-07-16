@@ -13,7 +13,8 @@ The non-runnable / defect paths:
   ``MATLAB:badsubscript``.
 * **B22** -- the ``'QRS'`` template's matrix is never de-meaned; the fix moves it (435 of 436
   corpus leads, 8 of 8 committed).
-* **B21** and the **``randn`` path** -- both dead / untestable-by-golden (kept as tripwires).
+* the **``randn`` path** -- untestable-by-golden, kept as a tripwire (B21's dead ``else`` was
+  removed in R4a; its deadness proof is pinned by ``test_matlab_scalar_semantics``).
 """
 
 from __future__ import annotations
@@ -178,15 +179,8 @@ def test_b22_fixed_arm_moves_exactly_435_corpus_leads() -> None:
 
 
 # --------------------------------------------------------------------------------------
-# 5. Tripwires -- the dead B21 branch and the untestable randn path.
+# 5. Tripwires -- the untestable randn path and the E27 rotation.
 # --------------------------------------------------------------------------------------
-
-
-def test_the_dead_b21_branch_is_present() -> None:
-    """B21 (`:187`) is dead (``any(T2>=Th)`` is always true) but must stay transliterated."""
-    src = Path(CT.__file__).read_text()
-    assert "PARITY(B21)" in src
-    assert "_mean_columns_by_beat_number" in src
 
 
 def test_the_randn_path_is_present_and_untestable() -> None:

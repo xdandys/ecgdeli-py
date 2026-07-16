@@ -162,10 +162,12 @@ def Sync_Beats(FPT_Cell: Sequence[ArrayLike], samplerate: float) -> tuple[F64, l
     # -- the entire reason `unique` runs below -- so how ties resolve decides which channel's
     # row survives.
     #
-    # PARITY(B37): the source permutes only columns 1:12, leaving column 13 unpermuted. Latent
-    # only because it is hard-coded to 0. Replicated by permuting only 1:12, as written.
+    # PARITY(B37): MATLAB permutes only columns 1:12, leaving column 13 unsorted -- latent
+    # forever because Sync_Beats hard-codes column 13 to 0, so permuting it or not is the same
+    # row. R4a permutes the full row (output-identical; test_column_13_is_always_zero guards the
+    # column-13-is-0 premise the deletion rests on).
     ind = argsort_stable(fpt_synced[:, _R_COLUMN])
-    fpt_synced[:, :_WAVE_COLUMNS] = fpt_synced[ind, :_WAVE_COLUMNS]
+    fpt_synced = fpt_synced[ind, :]
     cell_arrays = [c[ind, :] for c in cell_arrays]
 
     # MATLAB's `unique` returns the FIRST occurrence of each value, and the table is already

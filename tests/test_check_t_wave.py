@@ -147,16 +147,8 @@ def test_b9_twin_fixed_arm_moves_exactly_54_leads() -> None:
 
 
 # --------------------------------------------------------------------------------------
-# 5. Tripwires -- keep the dead code dead and Dx 1-D.
+# 5. Tripwires -- keep Dx 1-D.
 # --------------------------------------------------------------------------------------
-
-
-def test_the_two_dead_b14_blocks_are_present() -> None:
-    """B14's two `all([])`-contradiction blocks (`:173`/`:191`) must stay transliterated. A
-    future 'tidy' that deletes them would erase a registered defect and silence the branch
-    tally; grep the source so that cannot happen unnoticed."""
-    src = Path(CTW.__file__).read_text()
-    assert src.count("B14 -- DEAD") == 2
 
 
 def test_dx_is_one_dimensional() -> None:
