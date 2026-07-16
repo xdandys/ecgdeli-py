@@ -1,46 +1,16 @@
 """Port of ``ECG_Processing/Create_Template.m``.
 
 Build a template of a whole beat (``'ECG'``) or just the QRS complex (``'QRS'``) by
-averaging the rhythmically- and morphologically-normal beats. **Nothing in ECGdeli calls
-this** -- grep the whole ``porting/original/`` tree and the only mention is the file's own
-header example. It is a public, off-the-hot-path leaf, ported under D2 ("everything
-runnable").
+averaging the rhythmically- and morphologically-normal beats. Nothing in ECGdeli calls it.
+Reads FPT column 6 (R peak) only; returns ``(Template, posRpeak, ampRpeak, Template_matrix)``.
 
-Reads FPT column **6** (R peak) only; returns ``(Template, posRpeak, ampRpeak,
-Template_matrix)``.
-
-Three registered defects live here, plus the E27 line:
-
-**B8 -- the documented default call cannot run.** ``:55`` writes ``varargin='ECG'`` when no
-type is given, turning ``varargin`` into a *char array*; ``:70``'s ``varargin{1}`` then brace-
-indexes a char and MATLAB throws ``MATLAB:cellRefFromNonCell``. So ``Create_Template(sig, fs,
-FPT)`` -- the signature in the header's own docstring -- is unrunnable. The three runnable
-forms (``'ECG'``, ``'QRS'``, and the ``[L1 L2]`` length override) work. Banked at
-``tests/goldens/crash/B8_create_template_default.npz`` since Stage 0.
-
-**B21 (`:187`) and the `randn` path (`:136`) are both dead / untestable-by-golden.** ``:187``
-indexes ``Matrix_ecg``'s columns with FPT *beat numbers*, which run past the column count --
-but it is the ``else`` of ``if any(T2>=Th)`` and ``Th=quantile(T2,0.15) <= max(T2)``, so
-``any(T2>=Th)`` is **always** true and ``:187`` is unreachable. ``:136``'s ``randn`` (the
-repo's only stochastic call) fires only when *no* beat is rhythmically normal; its Template
-*values* are random and cannot be goldened, though its scalar outputs (``posRpeak``,
-``ampRpeak``, length) are deterministic and are.
-
-**B22 (`:222/:224`) -- the QRS template is never de-meaned.** ``:222`` correctly de-means
-``Template``; ``:224`` then subtracts ``mean(Template)`` -- now ~0 -- from ``Template_matrix``
-instead of de-meaning the matrix by its own mean. Live on the ``'QRS'`` path.
-
-**E27** -- ``:102``'s ``*1/sqrt(2)*`` is a **division**. Inherit
-:func:`~ecgdeli._matlab.processing._shared.poincare_score`; do not re-spell it.
-
-Things a reader will want to tidy, and must not
------------------------------------------------
-
-**Do not "fix" B21 or the ``randn`` return.** Both are documented dead/warning paths; a helpful
-guard would invent behaviour on a branch MATLAB never reaches.
-
-**Do not simplify ``:224`` to de-mean the matrix.** That *is* the B22 repair, and it lives
-behind the fidelity flag -- applying it unconditionally erases the defect the golden pins.
+Registered defects: B8 -- the documented default call ``Create_Template(sig, fs, FPT)`` is
+unrunnable (empty varargin becomes a char array and brace-indexing throws). B21 -- a dead,
+out-of-bounds column index, unreachable because ``any(T2>=Th)`` is always true. The ``randn``
+path -- a random template when no beat is rhythmically normal (untestable-by-golden; its
+scalar outputs are still deterministic). B22 -- the QRS ``Template_matrix`` is never de-meaned.
+E27 -- the ``1/sqrt(2)`` rotation is a division, inherited from ``poincare_score``; do not
+re-spell it. Do not "fix" B21/randn/B22: all are behind the fidelity flag or dead branches.
 """
 
 from __future__ import annotations
@@ -70,26 +40,20 @@ from ecgdeli.compat import (
 
 
 def _b22_demean_matrix() -> bool:
-    """B22: de-mean ``Template_matrix`` by its **own** per-column mean.
+    """B22: de-mean ``Template_matrix`` by its own per-column mean.
 
-    ``matlab`` (``False``) replicates ``:224`` -- subtract ``mean(Template)``, which ``:222``
-    has just driven to ~0, so the matrix is never de-meaned. ``fixed`` (``True``) subtracts
-    ``mean(Template_matrix)`` (MATLAB reduces a matrix along its first dimension, so this is a
-    per-column de-mean). Live only on the ``'QRS'`` path.
+    ``matlab`` (``False``) subtracts ``mean(Template)``, already driven to ~0, so the matrix is
+    never de-meaned; ``fixed`` (``True``) subtracts the per-column mean. QRS path only.
     """
     return not strict_matlab()
 
 
 def _b21_columns_by_beat_number() -> bool:
-    """B21: `:187` indexes ``Matrix_ecg`` columns with FPT **beat numbers**, out of bounds.
+    """B21: indexes ``Matrix_ecg`` columns with FPT beat numbers, out of bounds.
 
-    Dead code -- ``Th = quantile(T2, 0.15) <= max(T2)`` makes ``any(T2>=Th)`` always true, so
-    the ``else`` never runs. ``matlab`` replicates the buggy indexing (and raises MATLAB's
-    ``badsubscript`` if ever reached); the flag exists **only for the sabotage matrix**, to
-    answer whether the branch is merely dead or genuinely unobservable -- like
-    ``t_detection._B12_USE_FIXED_WINDOW``. There is no well-defined repair (the intended
-    fallback is unrecorded), so ``fixed`` substitutes the only sane alternative,
-    ``mean(Matrix_ecg, 2)`` over every column.
+    Dead code -- ``any(T2>=Th)`` is always true, so the ``else`` never runs. ``matlab``
+    replicates the buggy indexing (raising ``badsubscript`` if reached); ``fixed`` averages
+    every column. The flag exists only for the sabotage matrix.
     """
     return strict_matlab()
 
@@ -97,10 +61,10 @@ def _b21_columns_by_beat_number() -> bool:
 def Create_Template(
     signal: ArrayLike, samplerate: float, FPT: ArrayLike, *varargin: object
 ) -> tuple[F64, int, float, F64]:
-    """``Create_Template.m:47``: a beat/QRS template from the normal beats.
+    """A beat/QRS template from the normal beats.
 
     Args:
-        signal: One ECG lead. Must be a vector (`:50`).
+        signal: One ECG lead. Must be a vector.
         samplerate: Hz.
         FPT: The N x 13 fiducial point table, **1-based**; only column 6 (R peak) is read.
         *varargin: ``()`` -> **B8, raises** (the documented default is unrunnable); a type
@@ -112,27 +76,22 @@ def Create_Template(
         offset (1-based) and amplitude within it, and the matrix of beats it was built from.
 
     Raises:
-        MatlabValueError: `:51`, the signal is not a vector; `:76`, the type string is
-            unrecognised.
-        MatlabError: `:70`, **B8** -- the empty-``varargin`` default call
-            (``MATLAB:cellRefFromNonCell``).
-        MatlabIndexError: `:187`, **B21** -- if the dead branch is ever reached
-            (``MATLAB:badsubscript``).
+        MatlabValueError: the signal is not a vector, or the type string is unrecognised.
+        MatlabError: **B8** -- the empty-``varargin`` default call.
+        MatlabIndexError: **B21** -- if the dead branch is ever reached.
     """
     sig = np.asarray(signal, dtype=np.float64)
     if sig.ndim > 1 and min(sig.shape) != 1:
-        raise MatlabValueError("", "The input ECG signal must be a vector.")  # `:50-52`
+        raise MatlabValueError("", "The input ECG signal must be a vector.")
     fpt = np.array(FPT, dtype=np.float64, copy=True)
     if fpt.ndim == 1:
         fpt = fpt[np.newaxis, :]
 
-    # `:54-67`. varargin handling. The empty branch (`:55-56`) writes a CHAR array; `:70`'s
-    # brace index then throws -- that is B8, and it is why the documented default call cannot
-    # run. Nothing between the assignment and the throw executes, so raising here (after the
-    # `:50` vector check, as MATLAB does) is faithful.
+    # varargin handling. The empty branch writes a CHAR array; the later brace index then
+    # throws -- that is B8, why the documented default call cannot run. Raising here (after the
+    # vector check, as MATLAB does) is faithful.
     if len(varargin) == 0:
-        # PARITY(B8): `:55-56` -> `:70`. `varargin='ECG'` is a char; `varargin{1}` brace-
-        # indexes it. Message + identifier pinned by `crash/B8_create_template_default`.
+        # PARITY(B8): empty varargin becomes the char 'ECG'; brace-indexing it throws.
         raise MatlabError(
             "MATLAB:cellRefFromNonCell",
             "Brace indexing is not supported for variables of type char.",
@@ -140,187 +99,183 @@ def Create_Template(
 
     diff6 = np.diff(fpt[:, 5])
     if len(varargin) > 1:
-        length_override = np.asarray(varargin[1], dtype=np.float64).ravel()  # `:59-60`
+        length_override = np.asarray(varargin[1], dtype=np.float64).ravel()
         L1 = float(length_override[0])
         L2 = float(length_override[1])
-        flag_length = True  # `:61`
+        flag_length = True
     else:
-        # `:63-64`. min(...) omits NaN (MATLAB); median of an empty diff is NaN.
+        # min(...) omits NaN (MATLAB); median of an empty diff is NaN.
         L1 = mround(mmin2(1 / 3 * mmedian(diff6), 500 / 1000 * samplerate))
         L2 = mround(mmin2(0.6 * mmedian(diff6), 1000 / 1000 * samplerate))
-        flag_length = False  # `:65`
+        flag_length = False
 
-    # `:70-77`. Type dispatch. `varargin{1}` on the runnable forms is a plain string.
+    # Type dispatch. `varargin{1}` on the runnable forms is a plain string.
     type_str = str(varargin[0])
     if type_str in ("ECG", "ecg", "QRS", "qrs"):
         case_var = type_str in ("QRS", "qrs")
     else:
-        raise MatlabValueError("", "Template type not recognized")  # `:76`
+        raise MatlabValueError("", "Template type not recognized")
 
-    # `:80-88` force a column; the port is 1-D throughout. `:91` removes the isoline.
+    # Force a column (the port is 1-D throughout), then remove the isoline.
     sig = sig.ravel()
     sig = np.asarray(Isoline_Correction(sig)[0], dtype=np.float64).ravel()
-    L = int(L1 + L2 + 1)  # `:93`
+    L = int(L1 + L2 + 1)
 
-    # `:95-112`. Preselect rhythmically-regular beats by rotating the Poincare plot 45 deg and
-    # keeping those inside a shrinking IQR-like box, re-centring the mean each iteration.
-    RR = np.diff(fpt[:, 5])  # `:98`
+    # Preselect rhythmically-regular beats by rotating the Poincare plot 45 deg and keeping
+    # those inside a shrinking IQR-like box, re-centring the mean each iteration.
+    RR = np.diff(fpt[:, 5])
     if RR.size < 2:
-        # PARITY: fewer than three beats. MATLAB's `X=[RR(1:end-1),RR(2:end)]` (`:99`) is then
-        # a `1x0` (or `0x0`) empty, so `:102`'s `mean(X(index,1))` indexes column 1 of a
-        # zero-column array and throws `badsubscript` -- the SAME shape rule as `T_Detection`'s
-        # `< 3`-beat throw. Unlike `Check_T_Wave`, this function has no `size(FPT,1)<3` guard.
+        # PARITY: fewer than three beats. MATLAB's `X=[RR(1:end-1),RR(2:end)]` is then empty,
+        # so `mean(X(index,1))` indexes column 1 of a zero-column array and throws
+        # `badsubscript`. This function has no `size(FPT,1)<3` guard.
         raise MatlabIndexError("MATLAB:badsubscript", "Index in position 2 exceeds array bounds.")
-    X = np.column_stack([RR[:-1], RR[1:]])  # `:99`
-    sel: Any = slice(None)  # `:100`. `index = 1:size(X,1)` selects every row (then a bool mask).
+    X = np.column_stack([RR[:-1], RR[1:]])
+    sel: Any = slice(None)  # index = 1:size(X,1) selects every row (then a bool mask).
     SCORE = np.zeros((0, 2))
     Thl1 = Thl2 = 0.0
     mask = np.zeros(X.shape[0], dtype=bool)
-    for _ in range(2):  # `:101`
-        SCORE = poincare_score(X, sel) if X.size else X  # `:102`. E27: division by sqrt(2).
-        D1 = np.abs(SCORE[:, 0])  # `:103`
-        D2 = np.abs(SCORE[:, 1])  # `:104`
-        Thl1 = 2.5 * float(mstd(D1))  # `:105`
-        Thl2 = 0.7 * float(mstd(D2))  # `:106`
-        mask = (D1 < Thl1) & (D2 < Thl2)  # `:107`
+    for _ in range(2):
+        SCORE = poincare_score(X, sel) if X.size else X  # E27: division by sqrt(2).
+        D1 = np.abs(SCORE[:, 0])
+        D2 = np.abs(SCORE[:, 1])
+        Thl1 = 2.5 * float(mstd(D1))
+        Thl2 = 0.7 * float(mstd(D2))
+        mask = (D1 < Thl1) & (D2 < Thl2)
         sel = mask
-        if not mask.any():  # `:108`. `all(~index)`.
+        if not mask.any():
             break
 
-    Preselected_Beats_Index: Idx = (np.flatnonzero(mask) + 2).astype(np.intp)  # `:112`
+    Preselected_Beats_Index: Idx = (np.flatnonzero(mask) + 2).astype(np.intp)
 
-    # `:114-129`. Too few survivors -> a looser rule, and (unless overridden) a shorter L2.
-    if len(Preselected_Beats_Index) < 1 / 3 * fpt.shape[0]:  # `:116`
-        if not mask.any():  # `:117`. `all(~index)`.
-            mask = (SCORE[:, 0] >= -Thl1) & (SCORE[:, 1] <= Thl2)  # `:118`
+    # Too few survivors -> a looser rule, and (unless overridden) a shorter L2.
+    if len(Preselected_Beats_Index) < 1 / 3 * fpt.shape[0]:
+        if not mask.any():
+            mask = (SCORE[:, 0] >= -Thl1) & (SCORE[:, 1] <= Thl2)
         else:
-            mask = (SCORE[:, 0] >= float(SCORE[mask, 0].min())) & (SCORE[:, 1] <= 0)  # `:120`
-        Preselected_Beats_Index = (np.flatnonzero(mask) + 2).astype(np.intp)  # `:122`
-        if not flag_length:  # `:123`
+            mask = (SCORE[:, 0] >= float(SCORE[mask, 0].min())) & (SCORE[:, 1] <= 0)
+        Preselected_Beats_Index = (np.flatnonzero(mask) + 2).astype(np.intp)
+        if not flag_length:
             L1 = mround(mmin2(1 / 3 * mmedian(np.diff(fpt[:, 5])), 500 / 1000 * samplerate))
             with warnings.catch_warnings():  # median of an empty selection warns; MATLAB is silent
                 warnings.simplefilter("ignore", RuntimeWarning)
-                L2 = mround(mmin2(2 / 3 * mmedian(X[mask, 1]), 1000 / 1000 * samplerate))  # `:125`
-            L = int(L1 + L2 + 1)  # `:126`
+                L2 = mround(mmin2(2 / 3 * mmedian(X[mask, 1]), 1000 / 1000 * samplerate))
+            L = int(L1 + L2 + 1)
 
-    # `:131-141`. No normal beat at all -> a RANDOM template, returned early with a warning.
-    # The values are stochastic (the repo's only `randn`) and untestable-by-golden; the scalar
-    # outputs are deterministic. MATLAB never assigns Template_matrix here, so a 4-output call
-    # would error; we hand back an empty matrix rather than crash the Python caller.
+    # No normal beat at all -> a RANDOM template, returned early with a warning. The values are
+    # stochastic (the repo's only `randn`) and untestable-by-golden; the scalar outputs are
+    # deterministic. MATLAB never assigns Template_matrix here; we hand back an empty matrix.
     if Preselected_Beats_Index.size == 0:
-        # `:136`. The repo's only `randn`. Legacy API on purpose -- it mirrors MATLAB's
-        # `randn(...)` on an untestable-by-golden warning path; the values are discarded.
+        # The repo's only `randn`, on an untestable-by-golden warning path; values discarded.
         Template = np.random.randn(int(L1 + L2 + 1))  # noqa: NPY002
-        print("Warning: Not Enough QRS complexes to build a Template")  # `:139`
-        return Template, int(L1 + 1), 1.0, np.zeros((0, 0))  # `:137-140`
+        print("Warning: Not Enough QRS complexes to build a Template")
+        return Template, int(L1 + 1), 1.0, np.zeros((0, 0))
 
-    # `:144-153`. Drop beats whose +-L window overruns either signal border.
+    # Drop beats whose +-L window overruns either signal border.
     r_of = fpt[Preselected_Beats_Index - 1, 5]
-    if r_of[0] - L1 < 1:  # `:146`
-        keep = np.flatnonzero(r_of - L1 >= 1)  # `:147`, find(...,1,'first')
+    if r_of[0] - L1 < 1:
+        keep = np.flatnonzero(r_of - L1 >= 1)  # find(...,1,'first')
         Preselected_Beats_Index = (
             Preselected_Beats_Index[keep[0] :] if keep.size else Preselected_Beats_Index[:0]
         )
         r_of = fpt[Preselected_Beats_Index - 1, 5]
-    if r_of.size and r_of[-1] + L2 > sig.size:  # `:150`
-        keep = np.flatnonzero(r_of + L2 <= sig.size)  # `:151`, find(...,1,'last')
+    if r_of.size and r_of[-1] + L2 > sig.size:
+        keep = np.flatnonzero(r_of + L2 <= sig.size)  # find(...,1,'last')
         Preselected_Beats_Index = (
             Preselected_Beats_Index[: keep[-1] + 1] if keep.size else Preselected_Beats_Index[:0]
         )
 
-    # `:155-171`. Stack each beat's +-L window into a column, then keep those whose window
-    # extremes fall inside the IQR of all extremes.
+    # Stack each beat's +-L window into a column, then keep those whose window extremes fall
+    # inside the IQR of all extremes.
     n_pre = Preselected_Beats_Index.size
     Matrix_ecg: F64 = np.zeros((L, n_pre))
     MP: F64 = np.zeros((n_pre, 2))
     for i, beat in enumerate(Preselected_Beats_Index):
         centre = int(fpt[beat - 1, 5])
-        Matrix_ecg[:, i] = sig[centre - int(L1) - 1 : centre + int(L2)]  # `:160`
-        MP[i, :] = [Matrix_ecg[:, i].max(), Matrix_ecg[:, i].min()]  # `:161`
-    Th11 = mquantile(MP[:, 0], 0.25)  # `:163`
-    Th12 = mquantile(MP[:, 0], 0.75)  # `:164`
-    Th21 = mquantile(MP[:, 1], 0.25)  # `:165`
-    Th22 = mquantile(MP[:, 1], 0.75)  # `:166`
+        Matrix_ecg[:, i] = sig[centre - int(L1) - 1 : centre + int(L2)]
+        MP[i, :] = [Matrix_ecg[:, i].max(), Matrix_ecg[:, i].min()]
+    Th11 = mquantile(MP[:, 0], 0.25)
+    Th12 = mquantile(MP[:, 0], 0.75)
+    Th21 = mquantile(MP[:, 1], 0.25)
+    Th22 = mquantile(MP[:, 1], 0.75)
     Selected_Beats_Index = (
         (MP[:, 0] >= Th11) & (MP[:, 0] <= Th12) & (MP[:, 1] >= Th21) & (MP[:, 1] <= Th22)
-    )  # `:167`
-    if not Selected_Beats_Index.sum():  # `:168`
-        Selected_Beats_Index = np.ones(n_pre, dtype=bool)  # `:169`
-    Template = np.asarray(Matrix_ecg[:, Selected_Beats_Index].mean(axis=1))  # `:171`
+    )
+    if not Selected_Beats_Index.sum():
+        Selected_Beats_Index = np.ones(n_pre, dtype=bool)
+    Template = np.asarray(Matrix_ecg[:, Selected_Beats_Index].mean(axis=1))
 
-    # `:173-196`. Refine by cross-similarity (l_operator): drop the worst-correlating beats,
-    # twice, tightening the threshold on the last pass.
+    # Refine by cross-similarity (l_operator): drop the worst-correlating beats, twice,
+    # tightening the threshold on the last pass.
     nit = 2
     T2: F64 = np.zeros(Matrix_ecg.shape[1])
     Th = 0.0
-    for j in range(1, nit + 1):  # `:177`
+    for j in range(1, nit + 1):
         T2 = np.zeros(Matrix_ecg.shape[1])
         for i in range(T2.size):
-            T2[i] = l_operator(Matrix_ecg[:, i], Template)  # `:180`
-        Th = mquantile(T2, 0.15)  # `:182`
-        if np.any(T2 >= Th):  # `:184`
-            Template = np.asarray(Matrix_ecg[:, T2 >= Th].mean(axis=1))  # `:185`
+            T2[i] = l_operator(Matrix_ecg[:, i], Template)
+        Th = mquantile(T2, 0.15)
+        if np.any(T2 >= Th):
+            Template = np.asarray(Matrix_ecg[:, T2 >= Th].mean(axis=1))
         else:
-            # PARITY(B21): `:187`. Dead -- `Th=quantile(T2,0.15) <= max(T2)`, so `:184` is
-            # always true. The `matlab` arm replicates the out-of-bounds column index.
+            # PARITY(B21): dead -- `any(T2>=Th)` is always true. The `matlab` arm replicates
+            # the out-of-bounds column index.
             Template = _mean_columns_by_beat_number(Matrix_ecg, Preselected_Beats_Index)
-        if j == nit:  # `:190`
-            Th = mmax2(mquantile(T2, 0.2), 0.75)  # `:191`
-            if np.any(T2 >= Th):  # `:192`
-                Template = np.asarray(Matrix_ecg[:, T2 >= Th].mean(axis=1))  # `:193`
+        if j == nit:
+            Th = mmax2(mquantile(T2, 0.2), 0.75)
+            if np.any(T2 >= Th):
+                Template = np.asarray(Matrix_ecg[:, T2 >= Th].mean(axis=1))
 
-    Template_matrix: F64 = Matrix_ecg[:, T2 >= Th]  # `:199`
+    Template_matrix: F64 = Matrix_ecg[:, T2 >= Th]
 
-    if Template_matrix.size:  # `:201`
-        # `:203-205`. Remove the isoline of the *stacked* beats (column-major flatten), then
-        # subtract it from both the template and the matrix.
+    if Template_matrix.size:
+        # Remove the isoline of the stacked beats (column-major flatten), then subtract it from
+        # both the template and the matrix.
         _, offset, _, _ = Isoline_Correction(Template_matrix.flatten(order="F"))
         off = float(np.asarray(offset).ravel()[0])
-        Template = Template - off  # `:204`
-        Template_matrix = Template_matrix - off  # `:205`
-        ampRpeak = float(Template[int(L1)])  # `:208`. Template(L1+1).
-        posRpeak = int(L1 + 1)  # `:209`
+        Template = Template - off
+        Template_matrix = Template_matrix - off
+        ampRpeak = float(Template[int(L1)])  # Template(L1+1).
+        posRpeak = int(L1 + 1)
 
-        if case_var:  # `:212`. Crop to just the QRS complex.
-            n1 = int(mround(samplerate * 0.08))  # `:213`
-            n2 = int(mround(samplerate * 0.11))  # `:214`
-            if int(L1) - n1 < 1:  # `:215`
+        if case_var:  # Crop to just the QRS complex.
+            n1 = int(mround(samplerate * 0.08))
+            n2 = int(mround(samplerate * 0.11))
+            if int(L1) - n1 < 1:
                 n1 = int(L1)
-            if n2 > int(L2):  # `:218`
+            if n2 > int(L2):
                 n2 = int(L2) - 1
             lo = int(L1) + 1 - n1
-            Template = Template[lo - 1 : int(L1) + 1 + n2]  # `:221`
-            Template = Template - float(np.mean(Template))  # `:222`. De-means Template.
-            Template_matrix = Template_matrix[lo - 1 : int(L1) + 1 + n2, :]  # `:223`
-            # PARITY(B22): `:224`. MATLAB subtracts mean(Template) -- now ~0 -- so the matrix
-            # is NOT de-meaned. `fixed` de-means it by its own (per-column) mean instead.
+            Template = Template[lo - 1 : int(L1) + 1 + n2]
+            Template = Template - float(np.mean(Template))  # De-means Template.
+            Template_matrix = Template_matrix[lo - 1 : int(L1) + 1 + n2, :]
+            # PARITY(B22): MATLAB subtracts mean(Template) -- now ~0 -- so the matrix is NOT
+            # de-meaned. `fixed` de-means it by its own (per-column) mean instead.
             demean = (
                 mmean_rows(Template_matrix) if _b22_demean_matrix() else float(np.mean(Template))
             )
             Template_matrix = Template_matrix - demean
-            ampRpeak = float(Template[n1])  # `:225`. Template(n1+1).
-            posRpeak = int(n1 + 1)  # `:226`
+            ampRpeak = float(Template[n1])  # Template(n1+1).
+            posRpeak = int(n1 + 1)
 
-        if ampRpeak == 0:  # `:229`. (The normalisation at `:230/:234` is commented out upstream.)
-            posRpeak = int(np.argmax(np.abs(Template))) + 1  # `:232`
-            ampRpeak = float(Template[posRpeak - 1])  # `:233`
+        if ampRpeak == 0:  # (The normalisation here is commented out upstream.)
+            posRpeak = int(np.argmax(np.abs(Template))) + 1
+            ampRpeak = float(Template[posRpeak - 1])
     else:
-        # `:236-242`. Beat selection emptied the matrix -> a plain average template.
-        print("Average template is used...")  # `:238`
-        Template = np.asarray(Matrix_ecg[:, Selected_Beats_Index].mean(axis=1))  # `:239`
-        ampRpeak = float(Template[int(L1)])  # `:241`
-        posRpeak = int(L1 + 1)  # `:242`
+        # Beat selection emptied the matrix -> a plain average template.
+        print("Average template is used...")
+        Template = np.asarray(Matrix_ecg[:, Selected_Beats_Index].mean(axis=1))
+        ampRpeak = float(Template[int(L1)])
+        posRpeak = int(L1 + 1)
 
     return Template, posRpeak, ampRpeak, np.asarray(Template_matrix, dtype=np.float64)
 
 
 def _mean_columns_by_beat_number(Matrix_ecg: F64, Preselected_Beats_Index: Idx) -> F64:
-    """`:187`, transcribed with MATLAB's bounds check. See :func:`_b21_columns_by_beat_number`.
+    """The B21 branch, with MATLAB's bounds check. See :func:`_b21_columns_by_beat_number`.
 
-    ``Matrix_ecg`` has ``len(Preselected_Beats_Index)`` columns, but ``:187`` indexes them
-    with the *beat numbers* themselves -- which reach up to ``size(FPT,1)`` -- so any beat
-    number past the column count runs off the end and MATLAB raises ``badsubscript``. A bare
-    NumPy fancy-index would wrap negative or raise a different, less informative error.
+    ``Matrix_ecg`` has ``len(Preselected_Beats_Index)`` columns, but the beat numbers used to
+    index them reach up to ``size(FPT,1)``, so any past the column count runs off the end and
+    MATLAB raises ``badsubscript``. A bare NumPy fancy-index would wrap or raise less usefully.
     """
     if not _b21_columns_by_beat_number():
         return np.asarray(Matrix_ecg.mean(axis=1))  # sabotage-only "fix": average every column

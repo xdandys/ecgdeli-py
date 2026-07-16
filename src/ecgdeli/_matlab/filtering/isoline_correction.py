@@ -16,7 +16,7 @@ from ecgdeli.compat import F64, mhist
 def Isoline_Correction(
     signal: ArrayLike, number_bins: int | None = None
 ) -> tuple[F64, F64, F64, F64]:
-    """``Isoline_Correction.m:52``: remove each channel's modal amplitude.
+    """Remove each channel's modal amplitude.
 
     Returns MATLAB's four outputs -- ``(filteredsignal, offset, frequency_matrix,
     bins_matrix)``. The last two are the histogram itself; the golden harness dumps them,

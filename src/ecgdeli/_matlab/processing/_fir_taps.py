@@ -1,21 +1,13 @@
 """The two FIR low-pass filters ``Get_P_Morphology`` designs, and the ``fixed``-arm designer.
 
-Both ``designfilt('lowpassfir', ...)`` calls (``Get_P_Morphology.m:56,224``) hardcode
-``'SampleRate', 1000`` and ignore the ``samplerate`` argument entirely -- defect **B27**. The
-consequence is a gift for the port: the taps are *record-independent*, and ``lpfrequency`` only
-ever takes 15 (biphasic pass) or 45 (M-shape pass), so **two** coefficient vectors describe the
-filter for every record at every sample rate.
+Both ``designfilt('lowpassfir', ...)`` calls hardcode ``'SampleRate', 1000`` and ignore the
+``samplerate`` argument (defect B27), so the taps are record-independent: ``lpfrequency`` only
+ever takes 15 or 45, giving two coefficient vectors for every record at every sample rate.
 
-Those two vectors were dumped bit-for-bit from MATLAB R2026a's ``designfilt``
-(``tools/matlab/gen_compat_goldens.m:348-373``, "THE PRIZE") and are reproduced verbatim below;
-``tests/test_p_morphology.py`` pins them against ``tests/goldens/compat/designfilt_taps.npz``.
-Reproducing MATLAB's equiripple order estimator was the top-severity risk in the plan (§9);
-pinning the coefficients retired it, so the ``matlab`` fidelity mode never re-designs anything.
-
-The ``fixed`` mode (:func:`design_lowpass_fir`) *does* re-design, at the true sample rate, so the
-15/45 Hz corners land where they should on a non-1000 Hz record. It is equiripple to the same
-spec (0.5 dB pass ripple, 60 dB stop attenuation, 5 Hz transition) but has no MATLAB golden --
-there is no ground truth for the behaviour B27 should have had.
+The two vectors below were dumped bit-for-bit from MATLAB's ``designfilt`` and are pinned by
+``tests/test_p_morphology.py``. The ``matlab`` fidelity mode never re-designs; the ``fixed``
+mode (:func:`design_lowpass_fir`) re-designs at the true sample rate so the 15/45 Hz corners
+land correctly on non-1000 Hz records (no MATLAB golden exists for that arm).
 """
 
 from __future__ import annotations
@@ -28,9 +20,8 @@ import scipy.signal
 if TYPE_CHECKING:
     from ecgdeli.compat import F64
 
-#: The 15 Hz pass / 20 Hz stop low-pass (`:55-59`), order 469 -> 470 taps, symmetric.
-#: The 45 Hz pass / 50 Hz stop low-pass (`:223-227`), order 454 -> 455 taps, symmetric.
-#: (Definitions appended below; kept out of the module prose because they are 925 floats.)
+#: 15 Hz pass / 20 Hz stop low-pass, 470 taps; 45 Hz pass / 50 Hz stop low-pass, 455 taps.
+#: Both symmetric. Definitions appended below; kept out of the prose because they are 925 floats.
 
 _PASSBAND_HZ = {15.0: 15.0, 45.0: 45.0}
 
@@ -38,8 +29,7 @@ _PASSBAND_HZ = {15.0: 15.0, 45.0: 45.0}
 def matlab_taps(lpfrequency: float) -> F64:
     """The pinned coefficients for ``lpfrequency in {15, 45}`` -- B27's record-independent taps.
 
-    Raises ``KeyError`` for any other frequency: ``Get_P_Morphology`` only ever passes 15 or 45,
-    and a third value would mean the caller diverged from the source.
+    Raises ``KeyError`` for any other frequency; ``Get_P_Morphology`` only ever passes 15 or 45.
     """
     taps = {15.0: _TAPS_15, 45.0: _TAPS_45}[float(lpfrequency)]
     return taps.copy()
@@ -53,13 +43,11 @@ def design_lowpass_fir(
     ripple_db: float = 0.5,
     atten_db: float = 60.0,
 ) -> F64:
-    """The ``fixed``-mode re-design: equiripple low-pass at the *true* ``fs`` (B27 corrected).
+    """The ``fixed``-mode re-design: equiripple low-pass at the true ``fs`` (B27 corrected).
 
-    Order is estimated with the Kaiser/remez formula and the filter is built with
-    ``scipy.signal.remez`` to the same spec MATLAB used (``PassbandRipple`` 0.5 dB,
-    ``StopbandAttenuation`` 60 dB, a 5 Hz transition). At ``fs = 1000`` this reproduces the
-    pinned filters' magnitude response (validated in ``tests/test_p_morphology.py``); at any
-    other rate it puts the corner where the samplerate argument always meant it to be.
+    Built with ``scipy.signal.remez`` to MATLAB's spec (0.5 dB pass ripple, 60 dB stop
+    attenuation, 5 Hz transition). At ``fs = 1000`` it reproduces the pinned filters' magnitude
+    response; at any other rate it puts the corner where the samplerate argument meant it.
     """
     if stopband_hz is None:
         stopband_hz = passband_hz + 5.0
@@ -81,8 +69,8 @@ def design_lowpass_fir(
 
 
 # fmt: off
-# These are pinned MATLAB coefficients (data, not code): 470 + 455 floats laid out a few
-# per line to stay readable. `ruff format` would otherwise explode each to its own line.
+# Pinned MATLAB coefficients (data, not code): 470 + 455 floats, a few per line for
+# readability. `ruff format` would otherwise explode each onto its own line.
 _TAPS_15 = np.array([
     -0.0005406076548591669, -8.689757022052049e-05, -9.18808660808144e-05,
     -9.543006718903176e-05, -9.761833145092817e-05, -9.803095682254354e-05,

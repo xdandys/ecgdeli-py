@@ -1,10 +1,8 @@
-"""The user-facing API: filter, annotate, and read fiducials -- all 0-based (D3/D4).
+"""The user-facing API: filter, annotate, and read fiducials -- all 0-based.
 
 This is the one module allowed to bridge both worlds. It calls the 1-based ``_matlab/``
 transliteration and hands back the 0-based :class:`~ecgdeli.fpt.FPT` facade, so nothing a
-caller touches here is ever 1-based and no fiducial position is ever a raw ``-1``. The
-transliteration stays sealed behind :mod:`ecgdeli._matlab`; ``tests/test_architecture.py``
-lists ``ecgdeli.api`` among the modules ``_matlab/`` may not import back.
+caller touches here is ever 1-based and no fiducial position is ever a raw ``-1``.
 
 The surface is a small layered toolkit rather than one do-everything call:
 
@@ -59,7 +57,7 @@ __all__ = [
     "remove_baseline",
 ]
 
-#: The eight process flags of ``Annotate_ECG_Multi.m:89-92``, verbatim and case-sensitive.
+#: The eight process flags of ``Annotate_ECG_Multi``, verbatim and case-sensitive.
 Waves = Literal["all", "PQRST", "QRS", "PQRS", "QRST", "P", "T", "PT"]
 
 _WAVES: tuple[Waves, ...] = ("all", "PQRST", "QRS", "PQRS", "QRST", "P", "T", "PT")

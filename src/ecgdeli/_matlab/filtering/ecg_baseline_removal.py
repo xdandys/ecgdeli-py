@@ -12,7 +12,7 @@ from ecgdeli.compat import F64, mmedian, mpchip, mround
 def ECG_Baseline_Removal(
     signal: ArrayLike, samplerate: float, window_length: float, overlap: float
 ) -> tuple[F64, F64]:
-    """``ECG_Baseline_Removal.m:49``: estimate the wander by a sliding median, then subtract.
+    """Estimate the baseline wander by a sliding median, then subtract it.
 
     ``window_length`` is in **seconds**; ``overlap`` is a fraction in ``[0, 1]``. Returns
     ``(filtered_signal, baseline)``. Both matter: the demo throws the filtered signal away
@@ -51,10 +51,9 @@ def ECG_Baseline_Removal(
         baseline_points = np.zeros(center.shape, dtype=np.float64)
         for i in range(N):
             leftInt = max(center[i] - window_half_length, 1)
-            # `ECG_Baseline_Removal.m:81` clamps against `length(signal)`, which for a
-            # matrix is max(size) -- the *number of samples* only because an ECG has more
-            # samples than leads. A recording shorter than its lead count would clamp
-            # against the lead count instead. Faithful, and inert for any real signal.
+            # MATLAB clamps against `length(signal)` = max(size), i.e. the sample count only
+            # because an ECG has more samples than leads. A recording shorter than its lead
+            # count would clamp against the lead count instead. Faithful, inert for real signals.
             rightInt = min(center[i] + window_half_length, max(L, NCH))
             baseline_points[i] = mmedian(sig[leftInt - 1 : rightInt, j])
 

@@ -9,7 +9,7 @@ from ecgdeli.compat import F64, fspecial_gaussian, mround, wextend_sp0
 
 
 def Notch_Filter(signal: ArrayLike, samplerate: float, f0: float, width: float) -> F64:
-    """``Notch_Filter.m:45``: null out mains hum and its harmonics, in the frequency domain.
+    """Null out mains hum and its harmonics, in the frequency domain.
 
     Not an IIR notch -- this multiplies the FFT by a hand-built mask and transforms back.
     ``f0`` is the mains frequency, ``width`` its bandwidth in Hz. Every harmonic of ``f0``

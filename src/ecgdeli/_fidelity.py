@@ -1,9 +1,8 @@
-"""The fidelity mode switch (PORTING-PLAN.md D1, §4).
+"""The fidelity mode switch.
 
 ECGdeli's MATLAB source carries ~28 real defects. This port replicates them
-bit-for-bit by default, because that is what gives every stage an objective
-pass/fail gate against a MATLAB golden. Fixes are opt-in, individually
-documented in ``porting/PARITY.md``, and never applied silently.
+bit-for-bit by default, which gives every stage an objective pass/fail gate
+against a MATLAB golden. Fixes are opt-in and never applied silently.
 
     ecgdeli.set_fidelity("matlab")   # default: bugs replicated
     ecgdeli.set_fidelity("fixed")    # opt-in: documented fixes applied
@@ -44,11 +43,7 @@ def strict_matlab() -> bool:
 
 @contextmanager
 def fidelity(mode: Fidelity) -> Iterator[None]:
-    """Temporarily select a fidelity mode.
-
-    Every PARITY test asserts *both* behaviours, so it needs to flip the mode
-    without leaking the change into neighbouring tests.
-    """
+    """Temporarily select a fidelity mode, restoring the previous one on exit."""
     previous = get_fidelity()
     set_fidelity(mode)
     try:

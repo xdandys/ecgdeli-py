@@ -1,13 +1,10 @@
-"""Machinery common to ``ECG_High_Filter.m`` and ``ECG_Low_Filter.m``.
+"""Machinery common to the high-pass and low-pass ECG filters.
 
-The two MATLAB files are near-duplicates: the same vector-orientation dance, the same
-filter-type dispatch, the same ten-second edge-replicated extension, the same Nyquist
-clamp, the same trailing ``Isoline_Correction``. Only the middle -- the filter itself --
-genuinely differs. That shared scaffolding lives here so the two ports stay diffable
-against their sources instead of against each other.
+The two are near-duplicates: the same vector-orientation dance, filter-type dispatch,
+ten-second edge-replicated extension, Nyquist clamp, and trailing isoline correction. Only
+the filter itself differs; the shared scaffolding lives here.
 
-One thing in this module is not scaffolding but a genuine trap, and it is the single most
-expensive line in Stage 2: see :func:`zp2sos`.
+One thing here is not scaffolding but a genuine trap: see :func:`zp2sos`.
 """
 
 from __future__ import annotations
@@ -18,8 +15,7 @@ from numpy.typing import ArrayLike
 
 from ecgdeli.compat import F64, mround, wextend_sp0
 
-#: ``ECG_High_Filter.m:69-77`` / ``ECG_Low_Filter.m:70-78``. MATLAB compares the raw
-#: ``varargin`` against each spelling; anything else is an error.
+#: MATLAB compares the raw ``varargin`` against each spelling; anything else is an error.
 _CASE_SMOOTH = 1
 _CASE_GAUSS = 2
 _CASE_BUTTERWORTH = 3
@@ -50,7 +46,7 @@ def case_var(filter_type: str | None) -> int:
 
 
 def as_columns(signal: ArrayLike) -> tuple[F64, bool]:
-    """``ECG_High_Filter.m:53-62``: a *lying* vector is stood up, and remembered.
+    """A *lying* vector is stood up, and remembered.
 
     MATLAB only does this for genuine vectors. A matrix is passed through untouched even
     if it is wider than it is tall -- so a 12-lead recording shorter than 12 samples would
@@ -67,7 +63,7 @@ def as_columns(signal: ArrayLike) -> tuple[F64, bool]:
 
 
 def extend(signal: F64, samplerate: float) -> tuple[F64, int]:
-    """``ECG_High_Filter.m:87-95``: replicate each edge by ten seconds.
+    """Replicate each edge by ten seconds.
 
     MATLAB extends right, then extends the *already-extended* vector left -- which for
     order-0 padding is just an edge clamp on both sides, ``l`` samples deep.
@@ -80,7 +76,7 @@ def extend(signal: F64, samplerate: float) -> tuple[F64, int]:
 
 
 def clamp_to_nyquist(frequency: float, samplerate: float) -> float:
-    """``ECG_High_Filter.m:98-101``. MATLAB prints a warning; we stay silent and clamp."""
+    """MATLAB prints a warning; we stay silent and clamp."""
     if frequency > samplerate / 2:
         return float(np.floor(samplerate / 2 - 1))
     return frequency
@@ -91,7 +87,7 @@ def zp2sos(z: F64, p: F64, k: float) -> F64:
 
     SciPy's ``zpk2sos`` defaults to ``pairing='nearest'``, and for the 3rd-order Butterworth
     **low**-pass ECGdeli builds, that is not what MATLAB does. Both factor the same transfer
-    function; they disagree on *how to split it* between the two sections:
+    function; they disagree on how to split it between the two sections:
 
     ===============  =============================  ===============================
     section          MATLAB ``zp2sos``              SciPy ``pairing='nearest'``
@@ -100,36 +96,12 @@ def zp2sos(z: F64, p: F64, k: float) -> F64:
     complex pair     two zeros  ``b = [1, 2, 1]``   one zero   ``b = [1, 1, 0]``
     ===============  =============================  ===============================
 
-    ``pairing='keep_odd'`` reproduces MATLAB's split to **2.2e-16** -- bit-exact -- at every
-    sample rate. The high-pass comes out identical under either pairing, so checking only
-    that one is how you conclude SciPy agrees with MATLAB and ship a differently-factored
-    low-pass. PORTING-PLAN.md §2 asserted the two were identical "for every filter ECGdeli
-    uses"; it was checked on the high-pass.
-
-    **On how much this actually costs, be precise, because the intuitive answer is wrong.**
-    The re-association would be harmless if the cascade were applied as a whole. It is not:
-    ``filtfilt`` runs **per section**, and its pad length comes from that section's own order
-    with trailing zeros stripped (Erratum E7), so SciPy's full-width first numerator takes
-    ``padlen`` from 3 to 6. That changes the *edge transients* -- and nothing else.
-
-    So the damage is entirely a function of what the signal's edges look like:
-
-    * ``filtfilt`` on a **bare** signal -- max abs error **7.8e-05 to 3.6e-03** on the
-      goldens' record, and up to **1.1e-01** on the longer ``compat/mfiltfilt`` fixture.
-      Signal-dependent, and never less than four orders above the 1e-9 gate.
-    * ``filtfilt`` inside ``ECG_Low_Filter`` -- max abs error **~1e-15**. Harmless.
-
-    The difference is that every filter in this package first replicates each edge for **ten
-    seconds** (``ECG_High_Filter.m:87-95``). The padded signal is flat where the transient
-    would form, so a longer or shorter transient window makes no difference and the two
-    pairings converge.
-
-    Which means: within Stage 2, SciPy's default would have passed every golden. The bug is
-    latent here and lethal one call site away -- any future stage that designs a Butterworth
-    and filtfilts it without ECGdeli's extension. We use ``keep_odd`` because it is *right*,
-    not because Stage 2 can feel it, and ``test_sos_matches_matlab_zp2sos`` pins the
-    coefficients directly so the guarantee does not depend on an output that happens to mask
-    them.
+    ``pairing='keep_odd'`` reproduces MATLAB's split bit-exactly. The mismatch matters because
+    ``filtfilt`` runs **per section** with a pad length from that section's own order (E7): the
+    two pairings then differ on edge transients. Within this package the signal is edge-padded
+    ten seconds before filtering, so the transient window is flat and both pairings converge --
+    but the bug is latent here and lethal one call site away (a Butterworth filtfilt'd without
+    that extension). We use ``keep_odd`` because it is right, not because Stage 2 can feel it.
     """
     sos: F64 = np.asarray(scipy.signal.zpk2sos(z, p, k, pairing="keep_odd"), dtype=np.float64)
     return sos

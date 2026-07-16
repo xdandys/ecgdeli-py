@@ -16,7 +16,7 @@ def ECG_High_Low_Filter(
     lowpass_frequency: float,
     filter_type: str | None = None,
 ) -> F64:
-    """``ECG_High_Low_Filter.m:50``: high-pass, then low-pass. That is the entire function.
+    """High-pass, then low-pass. That is the entire function.
 
     Two consequences of it being a plain composition rather than a single band-pass design:
 

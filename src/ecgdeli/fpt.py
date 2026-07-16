@@ -1,4 +1,4 @@
-"""The FPT model and the single 1-based <-> 0-based adapter (PORTING-PLAN.md D4, §4.1).
+"""The FPT model and the single 1-based <-> 0-based adapter.
 
 MATLAB's fiducial point table is an N x 13 ``float64`` matrix, **1-based**, whose columns
 are P on/peak/off, QRS on, Q, R, S, QRS off, J, T on/peak/off, class. Every cell carries
@@ -7,10 +7,7 @@ one of *three* states, not one:
 ======================  ======================================================
 positive number         a valid 1-based sample index
 ``0``                   not detected / stage not run
-                        (``Check_Position_ECG_Waves.m:51`` tests ``sum(FPT,1)>0``;
-                        ``ExtractAmplitudeFeaturesFromFPT.m:50`` clamps ``<=0 -> 1``)
 ``NaN``                 detection failed for this beat
-                        (``T_Detection.m:393-394`` initialises TON/TOFF to ``nan(...)``)
 ======================  ======================================================
 
 **``0`` works as a sentinel only because 1-based indexing makes 0 an impossible index.**
@@ -21,22 +18,19 @@ and it is not an edge case: run ``annotate(..., "QRS")`` and columns 1-3 and 9-1
 zero.
 
 So the conversion is **not a shift**. It is a decode into three explicit states, and the
-encode back. Both directions live here and nowhere else. ``_matlab/`` stays 1-based with
-the sentinels intact -- that is what every golden compares against -- and is forbidden by
-``tests/test_architecture.py`` from importing this module.
+encode back. Both directions live here and nowhere else; ``_matlab/`` stays 1-based with
+the sentinels intact, which is what every golden compares against.
 
 Two things worth knowing before you read the code:
 
 * **The class column is not a sample index.** Column 13 is a beat *label*. It is kept in a
   separate field of a different shape, so there is no code path that could shift it -- the
-  shift operates on a 12-wide array that does not contain it. An invariant maintained by a
-  comment is how off-by-ones get in.
-* **Out-of-range indices are routine, not corruption.** ``ExtractAmplitudeFeaturesFromFPT``
-  ``.m:49`` clamps indices past the end of the signal, because the last beat's T wave
-  regularly runs off the end of the record (measured: 4 of the 12 committed snippets; INCART
-  beat 7 has T-off at 1304 against 1285 samples). So :meth:`FPT.amplitudes` cannot *raise*
-  by default -- and must not *clamp* by default either, because clamping to the last sample
-  is precisely the silent-plausible-number failure described above. It returns ``NaN``.
+  shift operates on a 12-wide array that does not contain it.
+* **Out-of-range indices are routine, not corruption.** Indices past the end of the signal
+  are normal, because the last beat's T wave regularly runs off the end of the record. So
+  :meth:`FPT.amplitudes` cannot *raise* by default -- and must not *clamp* by default
+  either, because clamping to the last sample is precisely the silent-plausible-number
+  failure described above. It returns ``NaN``.
 """
 
 from __future__ import annotations
@@ -90,15 +84,10 @@ FPT_COLUMNS: Final[tuple[str, ...]] = (
 
 #: The value stored in :attr:`FPT.positions` wherever there is no detection.
 #:
-#: It must be impossible to *use* as an index -- that is the entire requirement, and it
-#: rules out the two obvious candidates immediately: ``-1`` is the bug (it silently reads
-#: the last sample) and ``0`` is barely better (it silently reads the first). A masked
-#: array is worse than both and looks safer: ``signal[np.ma.masked_array([3, -1],
-#: mask=[False, True])]`` *ignores the mask* and gathers the underlying data.
-#:
-#: ``iinfo(int64).max`` raises ``IndexError`` for **every array that can exist**, not
-#: merely for realistic ones: indexing it validly would need ``len(signal) >= 2**63``.
-#: That is a proof, not a bet on typical sizes -- which is why it is this and not ``2**40``.
+#: It must be impossible to *use* as an index -- that is the entire requirement. ``-1`` and
+#: ``0`` both silently read a real sample (last / first), and a masked array gathers its
+#: underlying data regardless of the mask. ``iinfo(int64).max`` raises ``IndexError`` for
+#: every array that can exist: indexing it validly would need ``len(signal) >= 2**63``.
 MISSING: Final[int] = int(np.iinfo(np.int64).max)
 
 
@@ -137,17 +126,11 @@ class CellState(IntEnum):
     NOT_DETECTED = 1
     #: MATLAB ``NaN`` -- delineation was attempted for this beat and failed.
     #:
-    #: PORTING-PLAN §4.1 says these are "beats whose refinement window overran". They are
-    #: not: reading ``T_Detection.m:397-515``, the assignment is **total** -- the ``:419``
-    #: guard (``L_width < 2 || R_width < 2 || overrun``) writes a 75 ms fallback into
-    #: *both* vectors, and the TON (``:463-486``) and TOFF (``:495-513``) cascades each end
-    #: in an unconditional ``else``. So the ``nan(...)`` initialisation never survives, and
-    #: a corpus sweep of every record confirms it (PORTING-PLAN E18).
-    #:
-    #: The state is modelled anyway. It costs nothing, ECGdeli's own source clearly intends
-    #: it, and an FPT can also arrive from a user or another toolbox. But be honest about
-    #: what validates it: synthetic tables, not a golden -- because no golden can contain
-    #: what the pipeline cannot produce.
+    #: The ECGdeli pipeline never actually emits this: its T-detection cascades always write
+    #: a fallback, so the ``nan`` initialisation never survives. The state is modelled anyway
+    #: -- it costs nothing and an FPT can arrive from a user or another toolbox -- but only
+    #: synthetic tables validate it, since no golden can contain what the pipeline cannot
+    #: produce.
     FAILED = 2
 
 
@@ -156,15 +139,12 @@ class Intervals:
     """Beat interval features in **milliseconds**, ``NaN`` wherever an endpoint is missing.
 
     Shift-invariant by construction: every field is a *difference*, so 0-based and 1-based
-    coordinates give the same answer. That is why D4's blast radius is narrow -- only
-    absolute positions move.
+    coordinates give the same answer.
 
-    This is the **facade**'s version and it is not ``ExtractIntervalFeaturesFromFPT.m``.
-    That function hardcodes a ``2.*`` samples-to-ms factor -- i.e. it silently assumes
-    fs = 500 Hz and is wrong by 2x on the bundled 1000 Hz example (B25). Its faithful port
-    belongs in ``_matlab/processing/`` at Stage 10, golden-tested, bug intact. This one
-    takes the real ``fs``. The two have the same job and different contracts; do not
-    unify them.
+    This is the facade's version. It is not ``ExtractIntervalFeaturesFromFPT.m``, which
+    hardcodes a ``2.*`` samples-to-ms factor -- silently assuming fs = 500 Hz, wrong by 2x
+    on the bundled 1000 Hz example (B25). This one takes the real ``fs``; the two have the
+    same job and different contracts, so do not unify them.
     """
 
     p_duration: F64
@@ -186,11 +166,8 @@ class FPT:
     properly, sentinels and all.
 
     The 0-based encoding is the **source of truth**, not a view derived from a stored raw
-    table. That is deliberate. If the raw 1-based table were kept and ``to_matlab()`` just
-    returned it, the round-trip property test would be ``assert x == x`` -- a gate that
-    cannot fail, which this project has already been bitten by twice (E11, and the reason
-    ``test_the_guard_bites`` exists). Storing the decoded form forces :meth:`to_matlab` to
-    genuinely *re-encode*, which is the only way the round-trip exercises anything.
+    table. Storing the decoded form forces :meth:`to_matlab` to genuinely *re-encode*, which
+    is the only way the round-trip property test exercises anything.
     """
 
     #: (N, 12) 0-based sample positions. :data:`MISSING` wherever ``state != VALID``.
@@ -234,18 +211,15 @@ class FPT:
 
         This and :meth:`to_matlab` are the *only* places the coordinate systems meet.
 
-        Rejects, loudly, what MATLAB itself would never produce: a wrong width
-        (``Annotate_ECG_Multi.m:80`` errors on the same condition), a negative value, a
-        non-integral position (every FPT write in ECGdeli passes through ``round()``), or
-        an infinity. A ``-1`` gets its own message, because a table full of ``-1`` is the
-        signature of someone who already applied the naive shift -- and the cheapest place
-        to catch that is the moment it arrives.
+        Rejects, loudly, what MATLAB itself would never produce: a wrong width, a negative
+        value, a non-integral position (every FPT write in ECGdeli passes through
+        ``round()``), or an infinity. A ``-1`` gets its own message, because a table full of
+        ``-1`` is the signature of someone who already applied the naive shift.
 
-        Deliberately *accepts*: a ``0`` in the R column (a lead-wise table with an
-        undetected R is legal, and ``Annotate_ECG_Multi.m:82`` rejects it only on its
-        supplied-FPT path); indices past the end of the signal (this function does not know
-        the signal -- see :meth:`amplitudes`); ``NaN`` in any of the twelve index columns;
-        and an empty table (``Sync_Beats.m:160`` returns ``[]``).
+        Deliberately *accepts*: a ``0`` in the R column (a lead-wise table with an undetected
+        R is legal); indices past the end of the signal (this function does not know the
+        signal -- see :meth:`amplitudes`); ``NaN`` in any of the twelve index columns; and an
+        empty table.
         """
         raw = np.asarray(table, dtype=np.float64)
         if raw.size == 0:
@@ -274,8 +248,8 @@ class FPT:
     def to_matlab(self) -> F64:
         """Re-encode the raw 1-based N x 13 ``float64`` table, sentinels restored.
 
-        The escape hatch (D4): anyone cross-checking against the original toolbox or a
-        published FPT needs the table in the coordinates those speak.
+        The escape hatch for anyone cross-checking against the original toolbox or a
+        published FPT, which speak 1-based coordinates.
         """
         out: F64 = np.zeros((len(self), N_COLUMNS), dtype=np.float64)
         valid = self.state == CellState.VALID
@@ -427,13 +401,12 @@ class FPT:
             out_of_range: what to do about positions past the end of the signal, which are
                 **routine** -- the last beat's T wave regularly runs off the end of the
                 record. ``"nan"`` (default) reports them as missing. ``"clamp"`` reproduces
-                ``ExtractAmplitudeFeaturesFromFPT.m:49``, for anyone recomputing MATLAB's
-                features by hand. ``"raise"`` is for callers who would rather know.
+                MATLAB's behaviour, for anyone recomputing its features by hand. ``"raise"``
+                is for callers who would rather know.
 
-        ``"clamp"`` is not the default *because* MATLAB clamps. Clamping an out-of-range
-        index to the last sample is exactly the "silently returns a plausible number"
-        failure this module exists to prevent; that behaviour is faithful and it belongs in
-        the golden-tested ``_matlab/`` core, not in the facade people reach for.
+        ``"clamp"`` is deliberately not the default: clamping an out-of-range index to the
+        last sample is exactly the "silently returns a plausible number" failure this module
+        exists to prevent.
         """
         sig = np.asarray(signal, dtype=np.float64)
         if sig.ndim != 1:

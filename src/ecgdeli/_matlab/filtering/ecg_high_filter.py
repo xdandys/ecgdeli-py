@@ -25,7 +25,7 @@ def ECG_High_Filter(
     highpass_frequency: float,
     filter_type: str | None = None,
 ) -> F64:
-    """``ECG_High_Filter.m:48``: high-pass, then remove the constant offset.
+    """High-pass, then remove the constant offset.
 
     ``filter_type`` is ``'Butterworth'`` (default), ``'Gauss'`` or ``'Smooth'``, in any of
     MATLAB's accepted spellings -- but see B29 below: only *two* of those three do anything
@@ -38,17 +38,10 @@ def ECG_High_Filter(
     filteredsignal, extension_length = extend(sig, samplerate)
     highpass_frequency = clamp_to_nyquist(highpass_frequency, samplerate)
 
-    # PARITY(B29): `ECG_High_Filter.m:105` guards this branch with
-    # `if case_var==1 || case_var==3` -- case 1 being *Smooth* and case 3 *Butterworth*.
-    # So asking for the Smooth high-pass silently gets you a Butterworth one. ECGdeli has
-    # no smooth high-pass at all; the dispatch above accepts the word and then ignores it.
-    # Verified against the goldens: max|hp_S - hp_B| == 0.0 at every sample rate. Its
-    # sibling `ECG_Low_Filter` has a real three-way switch, which is what makes this look
-    # like an omission rather than a design.
-    #
-    # Replicated, not repaired: there is no ground truth for what a smooth high-pass in
-    # ECGdeli *should* be, so inventing one would put the stage's only untestable branch in
-    # its hottest path. `fixed` mode is deliberately identical here (PARITY.md B29).
+    # PARITY(B29): MATLAB guards this branch with `case_var==1 || case_var==3` -- Smooth and
+    # Butterworth share it, so a Smooth high-pass silently runs Butterworth. ECGdeli has no
+    # smooth high-pass; the dispatch accepts the word and ignores it. Replicated, not repaired
+    # (there is no ground truth for what a smooth high-pass should be); `fixed` mode is identical.
     if case in (_CASE_SMOOTH, _CASE_BUTTERWORTH):
         order = 3
         sos = butter_sos(order, highpass_frequency, samplerate, "high")

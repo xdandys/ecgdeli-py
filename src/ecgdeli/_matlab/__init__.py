@@ -4,7 +4,7 @@ Rules for everything under this package, enforced by ``tests/test_architecture.p
 
 * **1-based indices**, with the ``0`` ("not detected") and ``NaN`` ("detection
   failed") FPT sentinels intact. This is what every golden compares against; if
-  0-based indexing leaks in, the parity gate is gone (PORTING-PLAN.md §4.1).
+  0-based indexing leaks in, the parity gate is gone.
 * **No imports from** :mod:`ecgdeli.fpt` -- the 0-based facade must never reach
   the parity-tested core.
 * **No bare NumPy defaults.** ``np.round``, ``np.quantile``, ``np.std`` and

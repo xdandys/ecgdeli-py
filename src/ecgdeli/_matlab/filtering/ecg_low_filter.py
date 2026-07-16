@@ -32,7 +32,7 @@ def ECG_Low_Filter(
     lowpass_frequency: float,
     filter_type: str | None = None,
 ) -> F64:
-    """``ECG_Low_Filter.m:49``: low-pass, then remove the constant offset.
+    """Low-pass, then remove the constant offset.
 
     Unlike :func:`~ecgdeli._matlab.filtering.ecg_high_filter.ECG_High_Filter`, this one has
     a real three-way ``switch`` -- all of ``'Butterworth'`` (default), ``'Gauss'`` and
