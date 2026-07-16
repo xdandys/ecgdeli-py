@@ -90,6 +90,29 @@ _HP_IDENTITY_SPIKE = True
 # --------------------------------------------------------------------------------------
 
 
+def _b16_clamp_column() -> int:
+    """B16: the overrun clamp writes P onset (col 6) where P offset (col 7) was meant.
+
+    The guard tests offset > length(signal), so the target must be 7. As written, an
+    overrunning offset clamps onset instead and leaves the offset unclamped, giving Pon >> Poff
+    (an inverted P wave). Returns the 1-based column to clamp.
+    """
+    return 6 if strict_matlab() else 7
+
+
+def _b17_continue_matches_entry() -> bool:
+    """B17: the retry loop's entry test (``and``) and continue test (``xor``) contradict.
+
+    At most one of the two underlying predicates can be false at a time, so the loop is entered
+    only when the candidate is not an extremum and continues only while it is one -- the retry
+    mechanism is dead on the main path (fires on 0 of 3230 corpus beats). Its real consequence:
+    P peaks landing outside the declared ``[on, off]`` window are never rejected.
+
+    Returns ``False`` in both production modes; the ``xor`` branch is the live behaviour.
+    """
+    return False
+
+
 def _b45_align_index_spaces() -> bool:
     """B45: the delineation snapping conflates two index spaces.
 
@@ -284,12 +307,15 @@ def P_Detection(signal: ArrayLike, samplerate: float, FPT: ArrayLike, *varargin:
 
     sum_sig = _wavelet(replaced_signal, n_signal, samplerate)
 
-    on, off, rpeak, d_sum_sig = _intervals(sum_sig, fpt, ant, samplerate)
+    on, off, rpeak, d_sum_sig, d_filteredsignal = _intervals(
+        sum_sig, filteredsignal, fpt, ant, samplerate
+    )
 
     p = _search_intervals(
         replaced,
         sum_sig,
         d_sum_sig,
+        d_filteredsignal,
         rpeak,
         on,
         off,
@@ -410,14 +436,21 @@ def _wavelet(replaced_signal: ArrayLike, n_signal: int, samplerate: float) -> F6
 # --------------------------------------------------------------------------------------
 
 
-def _intervals(sum_sig: F64, fpt: F64, ant: float, samplerate: float) -> tuple[F64, F64, F64, F64]:
-    """The ``[on, off]`` window per RR interval, and the sum-signal derivative.
+def _intervals(
+    sum_sig: F64, filteredsignal: F64, fpt: F64, ant: float, samplerate: float
+) -> tuple[F64, F64, F64, F64, F64]:
+    """The ``[on, off]`` window per RR interval, and the derivative signals.
 
     ``on(i) = R(i) + round(RR(i) * ant) - 35 ms`` and ``off(i) = Q(i+1) - 35 ms`` (``ant`` is
     ``Remove_QRST``'s blanking fraction), so the P search starts where QRST blanking ends. Only
     ``off(1)`` is clamped positive; ``off(k>1)`` and all of ``on`` are not.
     """
     d_sum_sig: F64 = np.diff(sum_sig)
+    # ``diff`` of the (N,1) column gives (N-1,1). Ravel in column-major order so the scalar
+    # reads in _b17_predicates are linear-indexed exactly as MATLAB linear-indexes them.
+    d_filteredsignal: F64 = np.diff(np.asarray(filteredsignal, dtype=np.float64), axis=0).ravel(
+        order="F"
+    )
 
     rpeak: F64 = fpt[:, 5].copy()
     r_before: F64 = np.roll(rpeak, 1)
@@ -447,7 +480,7 @@ def _intervals(sum_sig: F64, fpt: F64, ant: float, samplerate: float) -> tuple[F
         while on[i] >= off[i]:  # note >= here, but > in the find above
             off[i] = off[i] + step
 
-    return on, off, rpeak, d_sum_sig
+    return on, off, rpeak, d_sum_sig, d_filteredsignal
 
 
 # --------------------------------------------------------------------------------------
@@ -459,6 +492,7 @@ def _search_intervals(
     replaced: F64,
     sum_sig: F64,
     d_sum_sig: F64,
+    d_filteredsignal: F64,
     rpeak: F64,
     on: F64,
     off: F64,
@@ -522,12 +556,23 @@ def _search_intervals(
             # NOTE: ``replaced``, not the band-passed signal -- the subfunction's parameter is
             # named ``filteredsignal`` but both call sites pass ``replaced_signal``.
             row = _search_p(replaced, all_wt_max[0, :], samplerate, take_wt_max)
-            # PARITY(B17): MATLAB retries _search_p while the pick is an extremum outside
-            # [on, off], but the entry test (``and``) and the continue test (``xor``) are
-            # complementary, so the retry body runs on 0 of 3230 corpus beats -- an out-of-window
-            # P peak is simply kept. The fix (rejecting such peaks) was retracted in Stage 10: it
-            # degraded P onset/peak vs the LUDB experts. R4a removed the dead retry loop and its
-            # _b17_* helpers; see porting/PARITY.md.
+            n = 1
+            j = int(all_wt_max.shape[0])
+
+            # ruff SIM102 wants these two ``if``s fused with ``and``. They are separate MATLAB
+            # lines: the outer one is the GUARD that keeps the inner bounds-unchecked
+            # ``d_filteredsignal(p-1)`` read from firing on a zero p. Keep the source's shape.
+            if row[0] != 0:  # noqa: SIM102
+                if _b17_entry(row, d_filteredsignal, on[i - 1]):
+                    while _b17_continue(row, d_filteredsignal, on[i - 1]):
+                        n += 1
+                        if j < n:  # the anti-infinite-loop fallback
+                            row = np.zeros(5, dtype=np.float64)
+                            row[0] = mround((off[i - 1] - on[i - 1]) / 2) + on[i - 1]
+                            row[3] = all_wt_max[0, 3]
+                            row[4] = all_wt_max[0, 4]
+                            break
+                        row = _search_p(replaced, all_wt_max[n - 1, :], samplerate, take_wt_max)
         else:
             # No wavelet maximum => no P wave: take the middle of the window.
             row = np.zeros(5, dtype=np.float64)
@@ -543,6 +588,42 @@ def _search_intervals(
         return np.zeros((0, 5), dtype=np.float64)
     p: F64 = np.vstack(rows)
     return p
+
+
+def _b17_predicates(row: F64, d_filteredsignal: F64) -> tuple[bool, bool]:
+    """The two negations the B17 entry and continue tests are built from.
+
+    ``a = not(p is a valid local minimum)``, ``b = not(p is a valid local maximum)``. At most
+    one underlying test can hold, so ``a`` and ``b`` are never both false -- which makes ``and``
+    and ``xor`` complementary. ``d_filteredsignal(p-1)``/``(p+1)`` are not bounds-checked in
+    MATLAB (a P peak at sample 1 or near the end indexes off the edge); transcribed through
+    :func:`_at`.
+    """
+    p = int(row[0])
+    before = _at(d_filteredsignal, p - 1)
+    after = _at(d_filteredsignal, p + 1)
+    a = not (before < 0 and after >= 0)
+    b = not (before > 0 and after <= 0)
+    return a, b
+
+
+def _b17_entry(row: F64, d_filteredsignal: F64, on_i: float) -> bool:
+    """``and(A, B) || p <= on(i)`` -- true when the candidate is **not** an extremum."""
+    a, b = _b17_predicates(row, d_filteredsignal)
+    return (a and b) or bool(row[0] <= on_i)
+
+
+def _b17_continue(row: F64, d_filteredsignal: F64, on_i: float) -> bool:
+    """``xor(A, B) && p >= on(i)`` -- true only while the candidate is an extremum.
+
+    The exact opposite of the entry test, which is why the loop body runs on 0 of 3230 corpus
+    beats. The ``xor`` branch is the behaviour in both production modes; see
+    :func:`_b17_continue_matches_entry`.
+    """
+    a, b = _b17_predicates(row, d_filteredsignal)
+    if _b17_continue_matches_entry():
+        return (a and b) or bool(row[0] <= on_i)
+    return (a != b) and bool(row[0] >= on_i)  # `xor(a, b) && p >= on`
 
 
 # --------------------------------------------------------------------------------------
@@ -849,10 +930,9 @@ def _delineate_block(
         # ---- clamps.
         if out[i - 1, 5] < 1:
             out[i - 1, 5] = 1
-        # PARITY(B16): MATLAB clamps a P offset past the signal end here -- to the wrong column
-        # (col 6, P onset) -- but the clamp is unreachable: Poff <= p_pos + segmint - 1, and a
-        # Poff past the end throws in the segmentation branch first (0 of 4815 corpus beats). R4a
-        # removed the dead clamp and its inert _b16_clamp_column toggle; see porting/PARITY.md.
+        if out[i - 1, 6] > n_signal:
+            # B16: clamp writes column 6 (P onset) where column 7 (P offset) was meant.
+            out[i - 1, _b16_clamp_column() - 1] = n_signal
         if out[i - 1, 6] > local_fpt[i - 1, 4]:  # P offset must precede Q
             out[i - 1, 6] = local_fpt[i - 1, 4] - mround(30e-3 * samplerate)
 

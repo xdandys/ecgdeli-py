@@ -153,10 +153,15 @@ def _assert_throws_like(g: dict[str, npt.NDArray[Any]], probe: str, *varargin: o
 def _only(attr: str, value: Any) -> Iterator[None]:
     """Flip **one** named toggle, leaving every other defect replicated.
 
-    ``fidelity("fixed")`` flips every defect at once, which **confounds a per-defect
-    measurement**: one arm can move the beat another arm was aimed at, so a real fix reads as a
-    no-op (or vice versa). Historically this masked a B18 measurement through the (since
-    retracted, now removed) B17 retry loop. Flip one named toggle at a time.
+    ``fidelity("fixed")`` flips them all together, and that **confounds the measurement**.
+    It is not a hypothetical: the first version of
+    :func:`test_b18_changes_the_exception_and_never_a_number` used the global flag and the
+    fixture stopped throwing altogether -- because B17's fixed arm resurrects a retry loop
+    that moves the P peaks, so the beat B18 was aimed at was no longer near the end of the
+    record. The test would have reported "B18's fixed arm does nothing", which is true of
+    the *measurement* and false of the *fix*.
+
+    Stage 7 learned this and wrote it down; Stage 8 re-learned it anyway. One toggle at a time.
     """
     previous = getattr(P, attr)
     setattr(P, attr, value)
@@ -736,7 +741,7 @@ def test_tier1_real_leads(name: str) -> None:
         filt = P._gauss_bandpass(sig, fs)
         rep, ant = Remove_QRST(filt, fs, fpt)
         sum_sig = P._wavelet(rep, sig.size, fs)
-        on, off, rpeak, d_sum = P._intervals(sum_sig, fpt, ant, fs)
+        on, off, rpeak, d_sum, _ = P._intervals(sum_sig, filt, fpt, ant, fs)
         ties = [
             i for i in range(1, int(off.size)) if _top_two_tie(sum_sig, d_sum, rpeak, on, off, i)
         ]
@@ -793,7 +798,7 @@ def test_deep_sweep_every_stage(record: str) -> None:
         assert int(np.floor(np.log2(fs / 2 / 7))) == int(wv["x"].item()), f"{lead}: wavelet level"
 
         # --- `:151-179`. INTEGERS -- exact, no tolerance.
-        on, off, rpeak, d_sum = P._intervals(sum_sig, fpt_in, ant, fs)
+        on, off, rpeak, d_sum, _ = P._intervals(sum_sig, filt, fpt_in, ant, fs)
         np.testing.assert_array_equal(on, iv["on"].ravel(), err_msg=f"{lead}: on")
         np.testing.assert_array_equal(off, iv["off"].ravel(), err_msg=f"{lead}: off")
         np.testing.assert_array_equal(rpeak, iv["rpeak"].ravel(), err_msg=f"{lead}: rpeak")
@@ -803,6 +808,7 @@ def test_deep_sweep_every_stage(record: str) -> None:
             np.asarray(rep, dtype=np.float64).ravel(order="F"),
             sum_sig,
             d_sum,
+            np.diff(np.asarray(filt, dtype=np.float64), axis=0).ravel(order="F"),
             rpeak,
             on,
             off,
@@ -990,7 +996,7 @@ def test_a_one_ulp_tie_can_change_the_number_of_beats() -> None:
     filt = P._gauss_bandpass(lead0, fs)
     rep, ant = Remove_QRST(filt, fs, cell[0])
     sum_sig = P._wavelet(rep, lead0.size, fs)
-    on, off, rpeak, d_sum = P._intervals(sum_sig, cell[0], ant, fs)
+    on, off, rpeak, d_sum, _ = P._intervals(sum_sig, filt, cell[0], ant, fs)
     assert _top_two_tie(sum_sig, d_sum, rpeak, on, off, 1), (
         "lead 1 / beat 2 is no longer a near-tie -- the whole mechanism above is stale"
     )

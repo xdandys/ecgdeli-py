@@ -162,7 +162,7 @@ def _stage_values(sig: Any, fs: float, fpt_in: Any) -> dict[str, Any] | None:
         rep, ant = Remove_QRST(filt, fs, fpt_in)
         replaced = np.asarray(rep, dtype=np.float64).ravel(order="F")
         sum_sig = P._wavelet(rep, sig.size, fs)
-        on, off, rpeak, d_sum = P._intervals(sum_sig, fpt_in, ant, fs)
+        on, off, rpeak, d_sum, d_filt = P._intervals(sum_sig, filt, fpt_in, ant, fs)
         # HONOUR the _SEARCH_P_USES_REPLACED flag here, exactly as P_Detection does. The
         # first version of this function hardcoded `replaced`, so the `p` gate could not see
         # the "search_p gets filteredsignal" sabotage AT ALL and the row came back blind --
@@ -173,7 +173,7 @@ def _stage_values(sig: Any, fs: float, fpt_in: Any) -> dict[str, Any] | None:
             if P._SEARCH_P_USES_REPLACED
             else np.asarray(filt, dtype=np.float64).ravel(order="F")
         )
-        p = P._search_intervals(search_signal, sum_sig, d_sum, rpeak, on, off, fs, 1.0)
+        p = P._search_intervals(search_signal, sum_sig, d_sum, d_filt, rpeak, on, off, fs, 1.0)
         fptp0 = np.zeros((p.shape[0], 3))
         fptp0[:, 1] = p[:, 0]
         fptp = P._templates(p, fptp0, fpt_in.copy(), sum_sig, fs, sig.size)
