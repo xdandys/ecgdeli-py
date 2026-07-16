@@ -1,4 +1,4 @@
-"""The FPT model and the 1-based <-> 0-based adapter (PORTING-PLAN Stage 3, D4, §4.1).
+"""The FPT model and the 1-based <-> 0-based adapter (DESIGN.md: D4, FPT sentinels).
 
 Stage 3's gate names the round-trip property -- ``to_matlab(to_python(x)) == x`` for
 randomised tables including sentinel cells -- and calls it "the test that catches the -1
@@ -84,7 +84,7 @@ def test_round_trip_real_goldens(golden, name: str) -> None:  # type: ignore[no-
 
 
 class _NaiveAdapter:
-    """The adapter PORTING-PLAN §4.1 warns about, implemented exactly as warned.
+    """The adapter DESIGN.md (FPT sentinels) warns about, implemented exactly as warned.
 
     It is here to be *run*, not merely described. It round-trips perfectly and it is
     catastrophically wrong, which is the whole point.

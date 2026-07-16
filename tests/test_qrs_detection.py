@@ -34,6 +34,7 @@ from tests.conftest import (
     RTOL,
     assert_close,
     assert_fpt_equal,
+    register,
 )
 
 STAGE4 = GOLDEN_DIR / "stage4"
@@ -473,12 +474,11 @@ def test_the_stale_rms_path_is_recorded_one_way_or_the_other() -> None:
             else 0
         )
 
-    parity = Path("porting/PARITY.md").read_text()
     if stale == 0:
-        assert "stale_rms_base" in parity, (
+        assert register()["coverage"].get("stale_rms_base") == "uncovered-but-documented", (
             "No corpus record reaches the stale-rms_Dx_base path, so nothing validates it. "
-            "That is a legitimate outcome -- but it must be WRITTEN DOWN in PARITY.md, not "
-            "left as a green test that proves nothing."
+            "That is a legitimate outcome -- but it must be WRITTEN DOWN (tests/register.toml "
+            "[coverage].stale_rms_base), not left as a green test that proves nothing."
         )
     # The `if ~n2` single-block branch is the one `fixed` mode routes B7 into, so it must be
     # exercised regardless.
@@ -925,8 +925,10 @@ def test_b33_has_no_fixed_branch_and_parity_says_why() -> None:
     ``Check_R_Peaks_Multi`` instance stays, because clamping there would be an invention:
     nothing in the source says what the template should do with a beat that has no window.
     """
-    parity = Path("porting/PARITY.md").read_text()
-    assert "B33" in parity, "B33 must be in the register before it can be replicated"
+    assert register()["bugs"].get("B33") == "replicated", (
+        "B33 must be in the register as replicated (tests/register.toml [bugs].B33) "
+        "before it can be replicated"
+    )
 
 
 def test_check_r_peaks_multi_too_few_beats(golden) -> None:  # type: ignore[no-untyped-def]

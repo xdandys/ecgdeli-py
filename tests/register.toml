@@ -1,0 +1,79 @@
+# Machine-checked facts migrated out of porting/PARITY.md (refactor stage R2) so the prose
+# can be compressed without breaking tests. Tests that used to grep the register prose now
+# look facts up here instead.
+#
+# Authoritative human narrative still lives in:
+#   * porting/PARITY.md              -- the B1-B48 register table (status + reachability proofs)
+#   * porting/ARCHIVE/PARITY-stages.md -- the per-stage findings and the Gate-C matrices
+#
+# `status` is a normalized category; PARITY.md carries the precise wording:
+#   replicated -- reproduced bit-for-bit, no fixed arm
+#   fixed      -- a corrected branch exists behind set_fidelity("fixed")
+#   dead       -- unreachable MATLAB code; transliterated, documented, never fires
+#   retracted  -- a fixed arm existed and was withdrawn (degraded output vs ground truth)
+#   open       -- not a library defect / not addressed
+
+schema = 1
+
+[bugs]
+B1 = "replicated"
+B2 = "dead"
+B3 = "fixed"
+B4 = "fixed"
+B5 = "fixed"
+B6 = "fixed"
+B7 = "fixed"
+B7b = "fixed"
+B8 = "replicated"
+B9 = "fixed"
+B10 = "replicated"
+B11 = "fixed"
+B12 = "replicated"
+B13 = "fixed"
+B14 = "dead"
+B15 = "fixed"
+B16 = "dead"
+B17 = "retracted"
+B18 = "fixed"
+B19 = "fixed"
+B20 = "fixed"
+B21 = "dead"
+B22 = "fixed"
+B23 = "fixed"
+B24 = "dead"
+B25 = "fixed"
+B26 = "fixed"
+B27 = "fixed"
+B28 = "open"
+B29 = "replicated"
+B30 = "fixed"
+B31 = "replicated"
+B32 = "replicated"
+B33 = "replicated"
+B34 = "replicated"
+B35 = "replicated"
+B36 = "replicated"
+B37 = "dead"
+B38 = "fixed"
+B39 = "replicated"
+B40 = "replicated"
+B41 = "replicated"
+B42 = "replicated"
+B43 = "replicated"
+B44 = "fixed"
+B45 = "fixed"
+B46 = "fixed"
+B47 = "fixed"
+B48 = "replicated"
+
+[coverage]
+# QRS_Detection's stale rms_Dx_base path (B7): no corpus record reaches it, so nothing
+# validates it. That is a legitimate outcome, but it must be written down rather than left
+# as a green test that proves nothing (PORTING-PLAN §6.2, guarded by
+# test_qrs_detection.py::test_the_stale_rms_path_is_recorded_one_way_or_the_other).
+stale_rms_base = "uncovered-but-documented"
+
+[gate_c]
+# Counts the Gate-C negative-control tests reference. Full matrices: ARCHIVE/PARITY-stages.md.
+# B30's repair is invisible to every Tier-1 record (and to the fixture written for the bug).
+b30_repair_tier1 = "0 of 5"

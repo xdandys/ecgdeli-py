@@ -231,8 +231,8 @@ def test_the_b30_fixture_cannot_see_the_b30_fix() -> None:
         fixed, _ = Sync_Beats(cells, fs)
 
     assert np.array_equal(strict, fixed), (
-        "the B30 repair now differs on this fixture -- good news, but PARITY.md's Gate C "
-        "matrix records it as blind, and must be corrected"
+        "the B30 repair now differs on this fixture -- good news, but the Gate-C matrix "
+        "(ARCHIVE/PARITY-stages.md) records it as blind, and must be corrected"
     )
     # The destruction itself is still visible here; only the repair is not.
     assert 5000.0 not in set(strict[:, 5])
@@ -302,7 +302,7 @@ def test_b30_repair_is_almost_invisible_on_real_data() -> None:
 
         assert np.array_equal(strict, fixed), (
             f"{record}: the B30 repair now changes a Tier-1 record. Good news -- but "
-            "PARITY.md's Gate C matrix records 0 of 5, and it must be corrected."
+            "the Gate-C matrix (ARCHIVE/PARITY-stages.md) records 0 of 5, and it must be corrected."
         )
 
 
@@ -378,8 +378,8 @@ def test_column_13_is_always_zero() -> None:
 
 # ================================================== Gate C -- the negative controls
 #
-# Every number below is measured, and the matrix is committed in PARITY.md. The point is
-# not that the gate is green; it is *which* gate goes red for each defect, because three of
+# Every number below is measured, and the matrix is committed in ARCHIVE/PARITY-stages.md. The
+# point is not that the gate is green; it is *which* gate goes red for each defect, because three of
 # them are invisible to the 218-record corpus net.
 
 
@@ -550,7 +550,8 @@ def test_the_fpt_multichannel_is_blind_to_b35_on_every_corpus_record() -> None:
         assert np.array_equal(real, broken), (
             f"{record}: turning the B35 fabrication OFF changed FPT_MultiChannel. That is "
             "good news -- the corpus net is stronger than measured -- but this test now "
-            "documents a falsehood, and the Gate C matrix in PARITY.md needs updating."
+            "documents a falsehood, and the Gate-C matrix in ARCHIVE/PARITY-stages.md "
+            "needs updating."
         )
         checked += 1
     assert checked > 200, f"only {checked} records checked; the claim needs the whole corpus"
@@ -573,7 +574,7 @@ def test_only_the_fpt_cell_goldens_catch_b35() -> None:
             red_cells += 1
 
     assert red_synced == 0, (
-        "a unit golden's FPT_Synced caught B35 -- update the matrix in PARITY.md"
+        "a unit golden's FPT_Synced caught B35 -- update the matrix in ARCHIVE/PARITY-stages.md"
     )
     assert red_cells >= 3, (
         f"only {red_cells} unit goldens' FPT_Cell caught B35. The fabrication branch is the "
@@ -651,8 +652,8 @@ def test_the_naive_pos_mat_is_caught_by_the_corpus_but_not_by_tier_1() -> None:
 
     assert corpus_red > 0, "the corpus no longer catches E23 -- the deep sweep is the only net"
     assert tier1_red == 0, (
-        f"{tier1_red} Tier-1 records now catch E23. Good news, but the matrix in PARITY.md "
-        "says zero do, and it must be corrected."
+        f"{tier1_red} Tier-1 records now catch E23. Good news, but the matrix in "
+        "ARCHIVE/PARITY-stages.md says zero do, and it must be corrected."
     )
 
 

@@ -9,7 +9,7 @@ choices and the next person tidies them away:
 * :func:`test_centres_first_histogram_would_be_wrong` -- the ``mhist`` edge construction
 * :func:`test_smooth_highpass_is_butterworth` -- B29
 
-Tolerances are the project defaults (``RTOL``/``ATOL``, PORTING-PLAN §4). Stage 2 needs no
+Tolerances are the project defaults (``RTOL``/``ATOL``, DESIGN.md fidelity policy). Stage 2 needs no
 deviation: the worst residual anywhere in the stage is 7.0e-13, on the Butterworth cascade.
 """
 
