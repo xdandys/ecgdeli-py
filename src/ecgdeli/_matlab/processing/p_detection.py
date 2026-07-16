@@ -113,18 +113,6 @@ def _b17_continue_matches_entry() -> bool:
     return False
 
 
-def _b18_block_local() -> bool:
-    """B18: the segmentation guard reads the global ``p`` where block-local ``p_pos`` was meant.
-
-    NUMERICALLY INERT -- it cannot change an FPT, only the exception's name: the wrong beat is
-    always an early one, which never satisfies ``p + segmint > length(sum_sig)``, so control
-    falls to the else (badsubscript) instead of the ``2*segmint+1`` assignment
-    (subsassigndimmismatch). Reachable only with ``numberit > 1`` (17 of the 1849 corpus
-    lead-records).
-    """
-    return not strict_matlab()
-
-
 def _b45_align_index_spaces() -> bool:
     """B45: the delineation snapping conflates two index spaces.
 
@@ -780,11 +768,11 @@ def _segment_block(p: F64, p_pos: F64, sum_sig: F64, sp: int, segmint: int) -> F
             segments_pos[i - 1, d + 1 :] = _window(sum_sig, 1, centre + segmint)
             continue
 
-        # B18: the CONDITION reads the global ``p``, the BODY reads block-local ``p_pos``. In
-        # block a>1 the global p(i,1) is an EARLY beat, so this is false where it should be true
-        # and control falls to the else below (badsubscript) instead of subsassigndimmismatch.
-        # It cannot change a number; see _b18_block_local.
-        probe = p_pos if _b18_block_local() else p
+        # PARITY(B18): the CONDITION reads the global ``p`` where block-local ``p_pos`` was meant.
+        # In block a>1 the global p(i,1) is an EARLY beat, so this is false where it should be true
+        # and control falls to the else below (badsubscript). It cannot change a number -- only
+        # the exception's name -- so R4a dropped the inert ``fixed`` arm and kept this path.
+        probe = p
         if int(probe[i - 1, 0]) + segmint > n:
             d = int(probe[i - 1, 0]) + segmint - n
             # The RHS ``sum_sig(centre-segmint : end)`` is STRICTLY SHORTER than the 2*segmint+1

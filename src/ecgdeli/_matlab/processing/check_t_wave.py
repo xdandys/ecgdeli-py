@@ -68,11 +68,6 @@ def _b9_use_selection() -> bool:
     return not strict_matlab()
 
 
-def _b20_fixed_paren() -> bool:
-    """B20: ``matlab`` keeps the misplaced parenthesis; ``fixed`` restores the correct grouping."""
-    return not strict_matlab()
-
-
 def Check_T_Wave(signal: ArrayLike, samplerate: float, FPT: ArrayLike, *varargin: object) -> F64:
     """Re-delineate the T wave, rewriting FPT columns 9-12.
 
@@ -444,10 +439,7 @@ def _place_l_point(
         fpt[:, 8] = mround(k * ton + (1 - k) * qrsoff)
     elif np.all(fpt[:, 9] != 0) and np.all(fpt[:, 6] != 0):  # T onset + S wave.
         k = 0.55
-        if _b20_fixed_paren():
-            fpt[:, 8] = mround(k * ton + (1 - k) * s)  # fixed grouping
-        else:
-            fpt[:, 8] = mround(k * (ton + (1 - k) * s))  # PARITY(B20): misplaced paren
+        fpt[:, 8] = mround(k * (ton + (1 - k) * s))  # PARITY(B20): misplaced paren
     else:  # T onset + R peak.
         k = 0.6
         fpt[:, 8] = mround(k * ton + (1 - k) * r)

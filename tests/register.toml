@@ -136,11 +136,17 @@ B40 = "replicated"
 B41 = "replicated"
 B42 = "replicated"
 B43 = "replicated"
-B44 = "output-affecting"
+# B44 is B13's second face (equal QRS onsets -> zerocrossings never assigned -> throw). It has
+# no toggle of its own; its only fix was B13's per-beat re-preallocation, removed with B13 in R4a.
+# The matlab crash-parity is kept; 0 corpus leads. Reclassified output-affecting -> inert.
+B44 = "inert"
 B45 = "output-affecting"
 B46 = "output-affecting"
 B47 = "output-affecting"
-B48 = "inert"
+# B48 has NO fidelity toggle: _b48_phantom_rows() reproduces MATLAB's phantom-P behaviour
+# unconditionally (no fixed arm; "replicate, document, do not guess"). Removing it would change
+# output on a degenerate FPT, so R4a keeps it -- reclassified inert -> replicated.
+B48 = "replicated"
 
 [r4a]
 # What R4a removed, filled in as each group lands (see git history for the per-group commits).
@@ -149,5 +155,5 @@ B48 = "inert"
 # `latent`   = the `latent` set, removed under the PARITY reachability proof.
 # Each removal was proven bit-identical against tests/goldens/oracle in BOTH modes before landing.
 deleted = []
-collapsed = []
+collapsed = ["B13", "B18", "B19", "B20", "B44"]
 latent = []

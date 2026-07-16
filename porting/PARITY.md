@@ -107,10 +107,10 @@ switchable (R4c owns the surviving registry). F1 holds: the default stays `"matl
 | class | meaning | R4a action | bugs |
 |---|---|---|---|
 | `dead` | provably cannot execute under any input (guard is a contradiction or a hardcoded constant) | **deleted** | B2, B12, B14, B16, B17, B21, B24, B37 |
-| `inert` | sabotage-only toggle; its `fixed` arm moves **0** corpus leads (synthetic / direct-call only) | **collapsed** to the single `"matlab"` path | B13, B18, B19, B20, B48 |
+| `inert` | sabotage-only toggle; its `fixed` arm moves **0** corpus leads (synthetic / direct-call only) | **collapsed** to the single `"matlab"` path | B13, B18, B19, B20, B44 (rides B13's arm) |
 | `latent` | replicated behaviour reachable only via a direct/public call the pipeline never makes (the oracle cannot see it) | **deleted**, guarded by the reachability proof above | B1, B31, B33 |
-| `output-affecting` | moves corpus numbers, or repairs a crash into a value | **kept switchable** (R4c) | B3–B7b, B9, B11, B15, B22, B23, B25–B27, B30, B38, B44–B47 |
-| `replicated` | reproduced bit-for-bit, no `fixed` arm | none | B8, B10, B29, B32, B34–B36, B39–B43 |
+| `output-affecting` | moves corpus numbers, or repairs a crash into a value | **kept switchable** (R4c) | B3–B7b, B9, B11, B15, B22, B23, B25–B27, B30, B38, B45–B47 |
+| `replicated` | reproduced bit-for-bit, no `fixed` arm | none | B8, B10, B29, B32, B34–B36, B39–B43, B48 |
 | `open` | not a library defect | none | B28 |
 
 The reachability proofs the `dead`/`latent` deletions rest on stay in the register rows above

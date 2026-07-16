@@ -531,17 +531,14 @@ def test_the_right_pad_branch_always_throws() -> None:
     assert exc.value.identifier == "MATLAB:subsassigndimmismatch"
 
 
-def test_b18_changes_the_exception_and_never_a_number() -> None:
-    """B18 is **INERT**. The register said "the wrong beat for every block after the first".
+def test_b18_block_after_the_first_throws_badsubscript() -> None:
+    """B18 is **INERT** -- it cannot change a number, only the *name* of the exception.
 
-    True, but misleading: the wrong beat is always an *early* one, and an early beat never
-    satisfies ``p + segmint > length(sum_sig)``. So in block ``a > 1`` the condition is FALSE
-    where it should be TRUE, control falls to `:299`'s ``else``, and *that* throws
-    badsubscript -- where the fixed arm would throw subsassigndimmismatch from `:296`.
-
-    Same beat, same signal, **different exception, never a different number.** This fixture
-    is the only thing in existence that can make that claim, and it is why B18's row in the
-    Gate-C matrix is blank by construction rather than by oversight.
+    The wrong beat is always an *early* one, and an early beat never satisfies
+    ``p + segmint > length(sum_sig)``. So in block ``a > 1`` the condition is FALSE where it
+    should be TRUE, control falls to `:299`'s ``else``, and *that* throws badsubscript. Because
+    the (would-be) ``fixed`` arm only swapped that exception for a `:296` subsassigndimmismatch
+    on the same beat, R4a dropped the toggle and kept this single replicated path.
     """
     g = _fixture("seg__b18_numberit2")
     assert g is not None
@@ -551,15 +548,6 @@ def test_b18_changes_the_exception_and_never_a_number() -> None:
     with pytest.raises(MatlabIndexError) as matlab_arm:
         _run(g)
     assert matlab_arm.value.identifier == "MATLAB:badsubscript"
-
-    # ONE toggle. `fidelity("fixed")` also flips B17, whose fixed arm moves the P peaks and
-    # walks the target beat away from the end of the record -- and then B18's fixed arm looks
-    # like a no-op. It is not; the measurement was.
-    with _only("_b18_block_local", lambda: True), pytest.raises(MatlabError) as fixed_arm:
-        _run(g)
-    assert fixed_arm.value.identifier == "MATLAB:subsassigndimmismatch", (
-        "B18's fixed arm must reach `:296` -- if it agrees with the MATLAB arm, the toggle is dead"
-    )
 
 
 # ======================================================================================

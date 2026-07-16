@@ -88,19 +88,9 @@ def _b11_off() -> int:
     return 0 if strict_matlab() else 1
 
 
-def _b13_clear_zerocrossings() -> bool:
-    """B13: re-preallocate ``zerocrossings`` per beat, as ``diffiso`` already is."""
-    return not strict_matlab()
-
-
 def _b15_column(lvl: int) -> int:
     """B15: the hardcoded ``Dx(..., 5)`` where every neighbouring line uses ``lvl``."""
     return lvl if not strict_matlab() else 5
-
-
-def _b19_keep_length() -> bool:
-    """B19: repair ``isoPosition``'s head instead of ``isoPosition(1) = []``."""
-    return not strict_matlab()
 
 
 def _b23_test_after_trim() -> bool:
@@ -345,7 +335,7 @@ def _isoline(Dx: F64, fpt: F64, samplerate: float, nxt: float, n_beats: int) -> 
     zerocrossings: list[float] | None = None
 
     for i in range(2, n_beats + 1):
-        zc: list[float] | None = [] if _b13_clear_zerocrossings() else zerocrossings
+        zc: list[float] | None = zerocrossings
 
         if fpt[i - 1, 5] - fpt[i - 2, 5] >= nxt:  # The post-pause branch.
             if fpt[i - 1, 3] - 1 * samplerate < 1:
@@ -446,14 +436,7 @@ def _repair_isoline(isoPosition: F64) -> F64:
 
     for isoP in range(1, n_nan + 1):
         if isoPosition.size and np.isnan(isoPosition[0]) and isoP == 1:
-            if not _b19_keep_length():
-                isoPosition = isoPosition[1:]  # PARITY(B19): the array SHRINKS.
-            else:
-                # fixed: keep the length; back-fill the head from the next valid entry.
-                valid = np.flatnonzero(~np.isnan(isoPosition))
-                if valid.size:
-                    isoPosition = isoPosition.copy()
-                    isoPosition[0] = isoPosition[valid[0]]
+            isoPosition = isoPosition[1:]  # PARITY(B19): the array SHRINKS.
         else:
             # correctionIsoPos is the PRE-deletion index set: stale on purpose.
             c = int(correctionIsoPos[isoP - 1])

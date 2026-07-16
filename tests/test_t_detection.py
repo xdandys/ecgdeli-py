@@ -354,21 +354,6 @@ def test_b13_stale_tail_corrupts_the_isoline() -> None:
         "the stale tail no longer wins and this fixture has stopped testing B13"
     )
 
-    # `fixed` clears the vector per beat, which is what `:182` already does for `diffiso`.
-    #
-    # It returns **NaN** here, and that is the correct answer, not a second bug: with the
-    # stale tail gone, beat 4's 16-sample window genuinely contains no sign change, so there
-    # is no crossing to report. The defect was never "the isoline is one sample off" -- it is
-    # that MATLAB reports a sample from the *previous* beat's window as a crossing found in
-    # this one. An honest NaN and a fabricated 3517 are different kinds of answer.
-    with fidelity("fixed"):
-        repaired = _isoline(Dx, fpt, fs, nxt, fpt.shape[0])
-    assert not _exact(repaired, want), "the `fixed` arm changed nothing -- it is not a fix"
-    assert np.isnan(repaired[2]) or win_lo <= repaired[2] <= win_hi, (
-        f"the fix returned {repaired[2]}, which is still outside the search window "
-        f"[{win_lo},{win_hi}] -- the stale tail is still leaking"
-    )
-
 
 def test_b13_second_face_equal_onsets_throw_undefined() -> None:
     """PARITY(B13): equal consecutive QRS onsets make the inner loop ``1:0``.
@@ -536,11 +521,9 @@ def test_each_fixed_arm_moves_at_least_one_lead() -> None:
     """`fixed` mode has no goldens and never can -- so pin what each arm actually *does*.
 
     The counts are the point. A `fixed` arm that changes nothing is not a fix, it is a
-    comment (:func:`test_the_check_t_wave_guard_is_a_no_op` is the cautionary tale). B13's
-    arm legitimately moves **0** corpus leads -- it is reachable only from a hand-built FPT --
-    and that is recorded here rather than hidden.
+    comment (:func:`test_the_check_t_wave_guard_is_a_no_op` is the cautionary tale).
     """
-    moved = dict.fromkeys(("B9", "B11", "B13", "B15", "B23"), 0)
+    moved = dict.fromkeys(("B9", "B11", "B15", "B23"), 0)
     n = 0
     for rec in DEEP_RECORDS:
         for lead in _leads(rec):
@@ -553,7 +536,6 @@ def test_each_fixed_arm_moves_at_least_one_lead() -> None:
             for bug, (attr, value) in {
                 "B9": ("_b9_use_selection", lambda: True),
                 "B11": ("_b11_off", lambda: 1),
-                "B13": ("_b13_clear_zerocrossings", lambda: True),
                 "B15": ("_b15_column", lambda lvl: lvl),
                 "B23": ("_b23_test_after_trim", lambda: True),
             }.items():
@@ -580,12 +562,6 @@ def test_each_fixed_arm_moves_at_least_one_lead() -> None:
     assert moved["B15"] == 103, f"B15 moved {moved['B15']}, expected 103"
     assert moved["B11"] == 1849, f"B11 moved {moved['B11']}, expected every lead"
     assert moved["B9"] == 122, f"B9 moved {moved['B9']}, expected 122"
-    # And the one that legitimately moves nothing -- recorded, not hidden. B13 is reachable
-    # only from a hand-built FPT (see test_b13_stale_tail_corrupts_the_isoline).
-    assert moved["B13"] == 0, (
-        f"B13's fix now moves {moved['B13']} corpus leads. That is GOOD news -- the corpus can "
-        "see it. Promote it out of Group C and update PARITY."
-    )
 
 
 @pytest.mark.slow
@@ -607,55 +583,7 @@ def test_fixed_mode_never_raises_on_the_corpus() -> None:
 
 
 # ======================================================================================
-# 4. Blindness -- what the cheap gate cannot see (E29).
-# ======================================================================================
-
-
-@pytest.mark.slow
-@pytest.mark.skipif(not DEEP_RECORDS, reason="run `make goldens-deep`")
-def test_the_final_fpt_is_blind_to_b13_and_b19() -> None:
-    """★ The gate that would have shipped a wrong port, and the one that catches it.
-
-    ``FPT`` columns 9-12 are the stage's headline output, exact on all 1849 leads. They are
-    also **completely blind** to B13 and B19 -- neither bug executes on any corpus record, so
-    a port that simply cleared ``zerocrossings`` every beat and repaired ``isoPosition``
-    properly would pass the entire 1849-lead sweep.
-
-    This is E29 restated with different names: *ask what a checkpoint cannot move before
-    trusting what it can.* Group C is the answer, and this test is why Group C exists.
-
-    Note it patches ``_b13_clear_zerocrossings`` **alone**, not ``fidelity("fixed")``. Flipping
-    the global flag also flips B11, whose ``- 1`` moves ``isoPosition`` on every lead -- so a
-    "blindness" measured through the global flag would report B13 as *visible* when what moved
-    was a different bug entirely. That mistake was made here first, and the sabotage matrix is
-    what surfaced it.
-    """
-    moved = 0
-    n = 0
-    for rec in DEEP_RECORDS[:60]:
-        for lead in _leads(rec):
-            g = _load_ckpts(lead)
-            if g is None:
-                continue
-            n += 1
-            sig, fs, fpt = _inputs(g)
-            s_f, _s, _i = _prefilter(sig, fs, fpt)
-            Dx, _lvl = _wavelet(s_f, fs)
-            nxt = float(np.min(np.diff(fpt[:, 5])) * 1.9)
-            strict = _isoline(Dx, fpt, fs, nxt, fpt.shape[0])
-            with _only(t_detection, "_b13_clear_zerocrossings", lambda: True):
-                clean = _isoline(Dx, fpt, fs, nxt, fpt.shape[0])
-            if not _exact(strict, clean):
-                moved += 1
-    assert n > 0
-    assert moved == 0, (
-        f"clearing zerocrossings per beat moved {moved} of {n} leads. That is GOOD news: "
-        "B13 is now visible to the corpus. Promote it out of Group C and update PARITY."
-    )
-
-
-# ======================================================================================
-# 5. Tripwires -- the invariants that keep `:326`/`:365` dead.
+# 4. Tripwires -- the invariants that keep `:326`/`:365` dead.
 # ======================================================================================
 
 

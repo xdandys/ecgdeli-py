@@ -129,17 +129,6 @@ def test_b20_reaches_the_s_wave_l_point_arm_and_matches_matlab() -> None:
     assert_fpt_equal(Check_T_Wave(sig, fs, fpt), g["ctw_FPT"])
 
 
-def test_b20_fixed_arm_moves_every_l_point() -> None:
-    """The misplaced parenthesis mis-weights every S-wave L point; the fix moves all of them."""
-    g = _load(S9 / "b20__sw_lpoint_arm.npz")
-    sig, fs, fpt = _inputs(g)
-    matlab_out = Check_T_Wave(sig, fs, fpt)
-    with _only("_b20_fixed_paren", lambda: True):
-        fixed_out = Check_T_Wave(sig, fs, fpt)
-    moved = int((matlab_out[:, 8] != fixed_out[:, 8]).sum())
-    assert moved == matlab_out.shape[0] == 17, f"B20 moved {moved} of {matlab_out.shape[0]}"
-
-
 @pytest.mark.slow
 @pytest.mark.skipif(not TIER2, reason="Tier-2 stage9 goldens not generated; run `make goldens`")
 def test_b9_twin_fixed_arm_moves_exactly_54_leads() -> None:
