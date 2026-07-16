@@ -109,7 +109,7 @@ def main() -> int:
             filt = P._gauss_bandpass(sig, fs)
             rep, ant = Remove_QRST(filt, fs, fpt_in)
             sum_sig = P._wavelet(rep, sig.size, fs)
-            on, off, rpeak, d_sum, d_filt = P._intervals(sum_sig, filt, fpt_in, ant, fs)
+            on, off, rpeak, d_sum = P._intervals(sum_sig, fpt_in, ant, fs)
         except Exception:
             lead_hits["THREW_before_search"] += 1
             continue
@@ -173,31 +173,17 @@ def main() -> int:
                 beat_hits["clip_right"] += 1
                 lead_flag.add("clip_right")
 
-            # `:224` entry / `:227` continue -- B17's two contradictory predicates.
+            # B17's retry loop was removed in R4a (entry `(A and B) or p<=on` and continue
+            # `(A xor B) and p>=on` are complementary, so its body only ran when `p == on(i)`
+            # exactly -- 0 corpus beats). Its still-observable consequence is a P peak landing
+            # outside its own declared window.
             try:
                 row = P._search_p(
                     np.asarray(rep, dtype=np.float64).ravel(order="F"), a_wt[0, :], fs, 1.0
                 )
-                if row[0] != 0:
-                    entered = P._b17_entry(row, d_filt, on[i - 1])
-                    if entered:
-                        beat_hits["224_retry_entry"] += 1
-                        lead_flag.add("224_retry_entry")
-                    # THE BODY RUNS ONLY ON THE CONJUNCTION. Counting `:227`'s predicate on
-                    # its own is meaningless -- it is inside `:224`'s `if`, so it is never
-                    # even evaluated unless the entry test passed. (This script counted them
-                    # independently at first and reported the "dead" retry loop firing on
-                    # 1366 leads. It does not. The conjunction is the branch.)
-                    if entered and P._b17_continue(row, d_filt, on[i - 1]):
-                        beat_hits["227_retry_body"] += 1
-                        lead_flag.add("227_retry_body")
-                    # Why it is dead, in one line: entry is `(A and B) or p<=on`, continue is
-                    # `(A xor B) and p>=on`, and `A and B` excludes `A xor B` -- so both can
-                    # hold only when `p == on(i)` EXACTLY and the candidate is an extremum.
-                    if row[0] == on[i - 1]:
-                        beat_hits["p_equals_on_exactly"] += 1
-                        lead_flag.add("p_equals_on_exactly")
-                # B17's real consequence: a P peak outside its own declared window.
+                if row[0] != 0 and row[0] == on[i - 1]:
+                    beat_hits["p_equals_on_exactly"] += 1
+                    lead_flag.add("p_equals_on_exactly")
                 if not (on[i - 1] <= row[0] <= off[i - 1]):
                     beat_hits["p_outside_on_off"] += 1
                     lead_flag.add("p_outside_on_off")
