@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import ArrayLike
 
-from ecgdeli._fidelity import strict_matlab
+from ecgdeli._fidelity import fix_active
 from ecgdeli.compat import F64, Idx
 
 #: An RR interval at or below this is unphysiological (250 ms is 240 bpm). The comparison is
@@ -64,7 +64,7 @@ def Check_Small_RR(FPT: ArrayLike, samplerate: float) -> tuple[F64, Idx]:
                 # "dropping k leaves the ROUGHER rhythm" -- the argument for dropping k+1.
                 # The comparison is backwards, so it keeps the artefact and deletes the real
                 # beat. `fixed` restores the intended comparison.
-                drop_k = d1 > d2 if strict_matlab() else d1 < d2
+                drop_k = d1 < d2 if fix_active("B6") else d1 > d2
                 remove.append(k if drop_k else k + 1)
             elif k < 3:
                 # Too close to the start for the six-beat window: drop the later.

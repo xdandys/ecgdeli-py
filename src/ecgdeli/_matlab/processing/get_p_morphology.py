@@ -35,7 +35,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from ecgdeli._errors import MatlabError
-from ecgdeli._fidelity import strict_matlab
+from ecgdeli._fidelity import fix_active
 from ecgdeli._matlab.filtering.ecg_baseline_removal import ECG_Baseline_Removal
 from ecgdeli._matlab.filtering.isoline_correction import Isoline_Correction
 from ecgdeli._matlab.processing._fir_taps import design_lowpass_fir, matlab_taps
@@ -106,7 +106,7 @@ def _pk_set(peaks_cell: list[F64 | None], lead: int, row1: int, col1: int, val: 
 def _lowpass_taps(lpfrequency: float, samplerate: float) -> F64:
     """B27: ``matlab`` mode uses the pinned 1000 Hz taps regardless of ``samplerate``; ``fixed``
     re-designs the equiripple low-pass at the true rate."""
-    if strict_matlab():
+    if not fix_active("B27"):
         return matlab_taps(lpfrequency)
     return design_lowpass_fir(lpfrequency, float(samplerate))
 

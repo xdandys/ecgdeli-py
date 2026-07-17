@@ -27,7 +27,7 @@ from collections.abc import Sequence
 import numpy as np
 from numpy.typing import ArrayLike
 
-from ecgdeli._fidelity import strict_matlab
+from ecgdeli._fidelity import fix_active
 from ecgdeli.compat import F64, maxk, mink
 
 _STRICT_FACTOR = 2.0  # PARITY(B25): the hard-coded `2.*` -- assumes fs = 500 Hz.
@@ -35,7 +35,7 @@ _STRICT_FACTOR = 2.0  # PARITY(B25): the hard-coded `2.*` -- assumes fs = 500 Hz
 
 def _ms_per_sample(samplerate: float | None) -> float:
     """The samples->ms factor. B25's ``2.*`` by default; the true rate under ``fixed``."""
-    if strict_matlab():
+    if not fix_active("B25"):
         # PARITY(B25): ignore the real rate and reproduce the fs=500 assumption.
         return _STRICT_FACTOR
     if samplerate is None:

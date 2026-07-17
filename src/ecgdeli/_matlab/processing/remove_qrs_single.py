@@ -15,7 +15,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from ecgdeli._errors import MatlabIndexError
-from ecgdeli._fidelity import strict_matlab
+from ecgdeli._fidelity import fix_active
 from ecgdeli.compat import F64, mlinspace, mmedian, mround
 
 #: Seven, not Remove_PQRS's six.
@@ -105,7 +105,7 @@ def Remove_QRS_single(signal: ArrayLike, samplerate: float, FPT: ArrayLike) -> t
             # Both throw `MATLAB:badsubscript`. `fixed` borrows branch 3's guard.
             if i < n_beats - 1:
                 intervalNotSigmoid[i, 1] = fpt[i + 1, 5] - Remove_L
-            elif strict_matlab():
+            elif not fix_active("B7b"):
                 raise MatlabIndexError(
                     "MATLAB:badsubscript",
                     f"Index in position 1 exceeds array bounds. Index must not exceed {n_beats}.",

@@ -8,7 +8,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from ecgdeli._errors import MatlabIndexError
-from ecgdeli._fidelity import strict_matlab
+from ecgdeli._fidelity import fix_active
 from ecgdeli._matlab.processing.check_small_rr import Check_Small_RR
 from ecgdeli.compat import F64, argsort_stable, mmedian, mround
 
@@ -116,7 +116,7 @@ def Sync_R_Peaks(FPT_Cell: Sequence[ArrayLike], samplerate: float) -> tuple[F64,
     # `sort(M(:,6))` on `M == []` dies. Measured: crash/B3_sync_r_peaks_empty pins
     # `MATLAB:badsubscript`, one line below where the guard belongs.
     if len(M) == 0:
-        if strict_matlab():
+        if not fix_active("B3"):
             raise MatlabIndexError(
                 "MATLAB:badsubscript", "Index in position 2 exceeds array bounds."
             )
