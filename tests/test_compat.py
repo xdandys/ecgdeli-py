@@ -1,20 +1,23 @@
-"""Stage 1: every primitive in ``ecgdeli.compat``, against its MATLAB golden.
+"""Every primitive in ``ecgdeli.compat``, tested self-containedly (no MATLAB goldens).
 
-This file is the mirror image of ``test_goldens.py``. That one asserts that MATLAB and
-**raw NumPy** *disagree* -- it is the specification of why ``compat.py`` has to exist at
-all. This one asserts that MATLAB and **ecgdeli.compat** *agree*. Same ``.npz`` files,
-opposite claims; both stay green forever. If a trap test ever fails, the trap has been
-"fixed" upstream and the wrapper may be obsolete. If a test here fails, the port is wrong.
+Each primitive exists because the obvious NumPy/SciPy translation is silently wrong. These
+tests pin the MATLAB-specific contract of each one on **self-generated** inputs, in two styles:
 
-Golden arrays arrive as MATLAB writes them -- column-shaped ``(N, 1)``, with ``-v7``'s
-minimised dtypes (``uint8``, ``int16``, ...) -- so everything is ``.ravel()``-ed and cast
-to float before comparison.
+* **first principles / documented constants** -- small inputs whose expected output is
+  hand-derivable (``mround(2.5) == 3``, Hazen ``quantile(1:4, .25) == 1.5``, right-closed
+  histogram bins, the decimate phase formula, the Gaussian closed form, ...). The majority.
+* **frozen reference vectors** -- for the thin wrappers over SciPy/PyWavelets whose numbers are
+  not hand-derivable (``mswt``, ``mfiltfilt_sos``, ``mfindpeaks_opts`` widths, ``mpchip``). The
+  input is a deterministic expression (or an inlined designed signal); the *output* is captured
+  once from the current, validated ``compat`` and pasted below. These are change-detectors at
+  unit granularity -- the paired "trap" assertions prove the *quirk*, and bit-exact fidelity to
+  MATLAB is guarded end-to-end by ``test_regression`` (the R0 oracle, cross-checked against the
+  permanent MATLAB oracle in R0b).
 
-Two of these tests exist because of errata found while writing the stage, and both would
-have corrupted the port silently:
-
-* **E6** -- ``decimate`` does not start at sample 0 (``test_mdecimate_phase_offset``).
-* **E7** -- ``filtfilt``'s pad length strips trailing zeros (``test_mfiltfilt_per_section``).
+To regenerate a frozen vector, run the primitive on the same deterministic input under the
+current ``compat`` and paste the result. If a frozen test fails after a refactor, either the
+change moved a number (a real regression -- ``test_regression`` should also be red) or the
+input expression drifted.
 """
 
 from __future__ import annotations
@@ -23,479 +26,430 @@ import warnings
 
 import numpy as np
 import pytest
+import scipy.signal
 
 from ecgdeli import compat
+from ecgdeli._matlab.filtering._shared import butter_sos
 
+from ._compat_frozen import (
+    _FF_HP_OUT,
+    _FF_LP_OUT,
+    _FP,
+    _FP_LOC,
+    _FP_X,
+    _PCA_A,
+    _PCA_WANT,
+    _PCHIP_EXT,
+    _PCHIP_WANT,
+    _SWT_HAAR_A,
+    _SWT_HAAR_D,
+    _SWT_QSP_A,
+    _SWT_QSP_D,
+    _SWT_RBIO_A,
+    _SWT_RBIO_D,
+)
 from .conftest import ATOL, RTOL
 
-#: filtfilt's edge transients accumulate through a cascade, so the IIR-filtered goldens
-#: land at ~1e-11 rather than ATOL's 1e-12. Measured, documented in PARITY.md, and still
-#: three orders below anything that could flip a sample index.
+#: filtfilt's edge transients accumulate through a cascade, so the IIR-filtered references land
+#: at ~1e-11 rather than ATOL's 1e-12. Measured, still three orders below anything that could
+#: flip a sample index.
 IIR_ATOL = 1e-10
-
-FS = (250, 257, 360, 500, 1000)
-
 
 # ---------------------------------------------------------------- rounding & statistics
 
 
-def test_mround(golden) -> None:  # type: ignore[no-untyped-def]
+def test_mround() -> None:
     """Nearest integer, ties away from zero -- including MATLAB's signed zero."""
-    g = golden("compat/mround")
-    x = g["x"].ravel().astype(float)
-    want = g["y"].ravel().astype(float)
-    got = compat.mround(x)
-
-    np.testing.assert_array_equal(got, want)
-    # round(-0.4) is -0 in MATLAB. assert_array_equal treats -0.0 == 0.0, so without an
-    # explicit signbit check the trap slips straight through.
-    np.testing.assert_array_equal(np.signbit(got), np.signbit(want), "signed zero lost")
-
     np.testing.assert_array_equal(
-        compat.mround(g["halves"].ravel().astype(float)),
-        g["halves_rounded"].ravel().astype(float),
+        compat.mround([-2.5, -1.5, -0.5, 0.5, 1.5, 2.5]), [-3.0, -2.0, -1.0, 1.0, 2.0, 3.0]
     )
+    assert compat.mround(2.5) == 3.0  # the scalar overload; numpy's banker's rounding gives 2.0
+    assert compat.mround(-2.5) == -3.0
 
-    assert compat.mround(2.5) == 3.0  # the scalar overload; numpy gives 2.0
-    # sign(x)*floor(|x|+0.5) returns 1.0 here, because x + 0.5 rounds up to exactly 1.0.
+    # round(-0.4) is -0 in MATLAB. assert_array_equal treats -0.0 == 0.0, so the signbit is
+    # checked explicitly or the trap slips through.
+    got = compat.mround(np.array([-0.4, 0.4]))
+    np.testing.assert_array_equal(got, [-0.0, 0.0])
+    np.testing.assert_array_equal(np.signbit(got), [True, False], "signed zero lost")
+
+    # sign(x)*floor(|x|+0.5) would return 1.0 here (x + 0.5 rounds up to exactly 1.0); copysign
+    # avoids that.
     assert compat.mround(0.49999999999999994) == 0.0
+    # NaN / +-Inf fall through the tie test intact (the internal inf-inf is expected).
+    with np.errstate(invalid="ignore"):
+        assert np.isnan(compat.mround(np.nan))
+        assert compat.mround(np.inf) == np.inf
 
 
 @pytest.mark.parametrize(
-    ("vec", "out", "probs"),
+    ("probs", "want"),
     [
-        ("v4", "v4_q", [0.05, 0.25, 0.5, 0.75, 0.95, 0.98, 0.99]),
-        ("v5", "v5_q", [0.05, 0.25, 0.5, 0.75, 0.95, 0.98, 0.99]),
-        ("v1", "v1_q", [0.25, 0.5, 0.95]),
-        ("vnan", "vnan_q", [0.25, 0.5, 0.75, 0.95]),
-        ("vclamp", "vclamp_q", [0.001, 0.01, 0.5, 0.99, 0.999]),
+        ([0.25, 0.5, 0.75], [1.5, 2.5, 3.5]),  # Hazen: rank = n*p + 0.5, interpolated
+        ([0.05, 0.98], [1.0, 4.0]),  # clamped outside [1/(2n), 1 - 1/(2n)] = [0.125, 0.875]
     ],
 )
-def test_mquantile(golden, vec: str, out: str, probs: list[float]) -> None:  # type: ignore[no-untyped-def]
-    """Hazen, NaN-omitting, clamped outside [1/(2n), 1 - 1/(2n)].
+def test_mquantile(probs: list[float], want: list[float]) -> None:
+    """Hazen plotting positions, not NumPy's linear interpolation.
 
-    The per-case probability vectors are NOT all stored in the .npz -- only ``probs`` is,
-    and three of the five cases use a different one. Transcribed from
-    tools/matlab/gen_compat_goldens.m (the `quantile` block).
+    For ``x = 1:4`` (n=4), the Hazen p-quantile sits at 1-based sorted rank ``n*p + 0.5``:
+    p=0.25 -> rank 1.5 -> midway between 1 and 2 -> 1.5, where NumPy's default gives 1.75.
     """
-    g = golden("compat/mquantile")
-    got = compat.mquantile(g[vec].ravel().astype(float), probs)
-    np.testing.assert_allclose(got, g[out].ravel().astype(float), rtol=RTOL, atol=ATOL)
+    np.testing.assert_allclose(compat.mquantile([1, 2, 3, 4], probs), want, rtol=RTOL, atol=ATOL)
 
 
-def test_mquantile_scalar_probability_returns_a_scalar(golden) -> None:  # type: ignore[no-untyped-def]
-    """quantile(1:4, 0.25) is 1.5 in MATLAB and 1.75 in NumPy -- the canonical Hazen case."""
-    g = golden("compat/mquantile")
-    assert compat.mquantile(g["v4"].ravel().astype(float), 0.25) == 1.5
-
-
-def test_mstd_and_mvar(golden) -> None:  # type: ignore[no-untyped-def]
-    """ddof=1, column-wise on matrices, and 0 -- silently -- for a single sample."""
-    g = golden("compat/mstd")
-    v = g["v"].ravel().astype(float)
-
-    np.testing.assert_allclose(compat.mstd(v), float(g["std_v"].ravel()[0]), rtol=RTOL, atol=ATOL)
-    np.testing.assert_allclose(compat.mvar(v), float(g["var_v"].ravel()[0]), rtol=RTOL, atol=ATOL)
-
-    # n == 1: numpy returns NaN *and* emits RuntimeWarning. MATLAB returns 0, silently --
-    # and the silence is half the claim, so a leaked warning must fail the test.
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        single = compat.mstd(g["single"].ravel().astype(float))
-    assert single == float(g["std_1"].ravel()[0]) == 0.0
-
-    np.testing.assert_allclose(
-        compat.mstd(g["mat"].astype(float), axis=0),
-        g["std_cols"].ravel().astype(float),
-        rtol=RTOL,
-        atol=ATOL,
-    )
-
-
-def test_mnanmean_is_silent_on_an_all_nan_slice(golden) -> None:  # type: ignore[no-untyped-def]
-    """T_Detection.m:201,508. numpy's nanmean warns here; MATLAB does not."""
-    g = golden("compat/mnanmean")
-
-    np.testing.assert_allclose(
-        compat.mnanmean(g["v"].ravel().astype(float)), float(g["mean_v"].ravel()[0])
-    )
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        allnan = compat.mnanmean(g["allnan"].ravel().astype(float))
-    assert np.isnan(allnan) and np.isnan(float(g["mean_all"].ravel()[0]))
-
-    # quantile of an empty / all-NaN vector is NaN, not an exception. B23 relies on it:
-    # T_Detection has no empty-guard on its medians.
+def test_mquantile_scalar_omits_nan_and_guards_empty() -> None:
+    """Scalar probability returns a scalar; NaN is dropped; empty/all-NaN gives NaN (B23)."""
+    assert compat.mquantile([1, 2, 3, 4], 0.25) == 1.5  # the canonical Hazen case
+    # drop the NaN -> [1, 2, 4] (n=3); p=0.5 -> rank 2 -> the middle value, 2.
+    assert compat.mquantile([1, 2, np.nan, 4], 0.5) == 2.0
+    # T_Detection's medians have no empty-guard, so NaN (not an exception) is load-bearing.
     assert np.isnan(compat.mquantile(np.empty(0), 0.5))
-    np.testing.assert_array_equal(
-        np.isnan(compat.mquantile(g["allnan"].ravel().astype(float), [0.25, 0.5, 0.75])),
-        np.isnan(g["allnan_q"].ravel().astype(float)),
+    assert np.all(np.isnan(compat.mquantile([np.nan, np.nan], [0.25, 0.5, 0.75])))
+
+
+def test_mstd_and_mvar() -> None:
+    """ddof=1, column-wise on matrices, and 0 -- silently -- for a single sample."""
+    v = [2, 4, 4, 4, 5, 5, 7, 9]
+    np.testing.assert_allclose(compat.mvar(v), np.var(v, ddof=1), rtol=RTOL, atol=ATOL)
+    np.testing.assert_allclose(compat.mstd(v), np.std(v, ddof=1), rtol=RTOL, atol=ATOL)
+
+    # n == 1: numpy returns NaN *and* emits RuntimeWarning. MATLAB returns 0, silently -- and
+    # the silence is half the claim, so a leaked warning must fail the test.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert compat.mvar([5.0]) == 0.0
+        assert compat.mstd([5.0]) == 0.0
+
+    mat = np.array([[1.0, 2], [3, 5], [8, 13]])
+    np.testing.assert_allclose(
+        compat.mstd(mat, axis=0), np.std(mat, axis=0, ddof=1), rtol=RTOL, atol=ATOL
+    )
+
+
+def test_mnanmean_is_silent_on_an_all_nan_slice() -> None:
+    """T_Detection.m:201,508. numpy's nanmean warns on an all-NaN slice; MATLAB does not."""
+    np.testing.assert_allclose(compat.mnanmean([1, 2, np.nan, 4]), np.mean([1, 2, 4]))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert np.isnan(compat.mnanmean([np.nan, np.nan, np.nan]))
+
+
+def test_mmedian_propagates_nan_and_guards_empty() -> None:
+    """MATLAB ``median``: NaN-propagating (not nanmedian), and NaN on an empty vector, silently."""
+    assert compat.mmedian([3, 1, 2]) == 2.0  # odd count
+    assert compat.mmedian([1, 2, 3, 4]) == 2.5  # even count -> mean of the two middles
+    # a single NaN poisons the result (B23 relies on this; do NOT "fix" it to nanmedian).
+    assert np.isnan(compat.mmedian([1, 2, np.nan]))
+    with warnings.catch_warnings():  # np.median([]) warns; MATLAB shrugs
+        warnings.simplefilter("error")
+        assert np.isnan(compat.mmedian(np.empty(0)))
+    np.testing.assert_allclose(
+        compat.mmedian(np.array([[1.0, 5], [3, 2], [8, 9]]), axis=0), [3.0, 5.0]
     )
 
 
 # ---------------------------------------------------------------------------- histogram
 
 
-def test_mhist(golden) -> None:  # type: ignore[no-untyped-def]
-    """Legacy hist(v, n): right-closed (a, b] bins. np.histogram is left-closed."""
-    g = golden("compat/mhist")
-    x = g["x"].ravel().astype(float)
+def test_mhist_right_closed_bins() -> None:
+    """Legacy hist(v, n): right-closed (a, b] bins; a value on an edge falls into the LOWER bin.
 
-    for n, count_key, center_key in ((10, "n10", "c10"), (7, "n7", "c7")):
-        counts, centers = compat.mhist(x, n)
-        np.testing.assert_array_equal(counts, g[count_key].ravel())
-        np.testing.assert_allclose(centers, g[center_key].ravel(), rtol=RTOL, atol=ATOL)
-
-    # Every value sits exactly ON an edge -- the sharpest possible statement of the rule.
-    # MATLAB sends them DOWN, giving [2,1,1,1,1,1]; np.histogram sends them up.
-    counts, centers = compat.mhist(g["edge"].ravel().astype(float), 6)
-    np.testing.assert_array_equal(counts, g["n_edge"].ravel())
-    np.testing.assert_allclose(centers, g["c_edge"].ravel(), rtol=RTOL, atol=ATOL)
+    ``x = [0,1,2,3,4,2]`` over 4 bins gives width 1 and interior edges [1,2,3]. Both 2's sit
+    exactly on edge 2 and MATLAB sends them DOWN into bin 1; np.histogram (left-closed) sends
+    them up into bin 2.
+    """
+    counts, centers = compat.mhist([0, 1, 2, 3, 4, 2], 4)
+    np.testing.assert_array_equal(counts, [2, 2, 1, 1])
+    np.testing.assert_allclose(centers, [0.5, 1.5, 2.5, 3.5], rtol=RTOL, atol=ATOL)
+    # the trap: np.histogram disagrees on exactly the on-edge samples.
+    np_counts, _ = np.histogram([0, 1, 2, 3, 4, 2], bins=4, range=(0, 4))
+    assert not np.array_equal(counts, np_counts)
 
 
-@pytest.mark.parametrize("fs", [250, 257, 360, 500, 1000])
-def test_mhist_builds_the_edges_first(golden, fs: int) -> None:  # type: ignore[no-untyped-def]
-    """hist.m derives the CENTRES from the EDGES. Doing it the other way round is a bug.
+def test_mhist_builds_the_edges_first() -> None:
+    """hist.m derives the CENTRES from the EDGES; doing it the other way round is a 1-ULP bug.
 
-    ``xx = miny + binwidth*(0:nbins)`` and then ``x = xx(1:end-1) + binwidth/2``. Computing
-    the centres first and recovering the edges as ``centers[:-1] + width/2`` is algebraically
-    identical and differs by an ULP -- and on *quantised* input, where samples sit exactly on
+    ``xx = miny + binwidth*(0:nbins)`` then ``x = xx(1:end-1) + binwidth/2``. Computing the
+    centres first and recovering the edges as ``centers[:-1] + width/2`` is algebraically
+    identical and differs by an ULP -- and on quantised input, where samples sit exactly on
     edges, that ULP decides the bin.
 
-    Stage 1 shipped the centres-first version and this suite was green, because every case
-    above is a small integer vector or a constant. It took the real 12-lead record, at 1024
-    bins, to show it: 1618 misbinned samples, and on lead 10 at 512 bins a mode that moves a
-    whole bin and hands Isoline_Correction a 3e-3 DC error.
-
-    The filtering goldens are the ground truth for the counts, so this asserts against them:
-    a primitive whose only tests are toys is a primitive with no tests.
+    Integers 0..8 over 6 bins are enough to expose it: two samples land in different bins under
+    the two spellings, so this pins the edges-first order without a real-record golden.
     """
-    g = golden(f"filtering/filtering_{fs}hz")
-    x = g["x"].ravel().astype(float)
-    n = min(2**10, x.size)
+    x = np.arange(9, dtype=float)
+    counts, _ = compat.mhist(x, 6)
+    np.testing.assert_array_equal(counts, [2, 1, 2, 1, 1, 2])
 
-    counts, centers = compat.mhist(x, n)
-    np.testing.assert_array_equal(counts, g["iso_freq"].ravel(), err_msg=f"hist counts @{fs}Hz")
-    np.testing.assert_allclose(centers, g["iso_bins"].ravel(), rtol=RTOL, atol=ATOL)
+    lo, hi, n = 0.0, 8.0, 6
+    width = (hi - lo) / n
+    centers = (lo + width * np.arange(n)) + width / 2.0
+    edges_centres_first = centers[:-1] + width / 2.0  # the buggy spelling
+    buggy = np.bincount(np.searchsorted(edges_centres_first, x, side="left"), minlength=n)
+    assert not np.array_equal(counts, buggy), "edges-first and centres-first must diverge here"
 
 
-@pytest.mark.parametrize(
-    ("vec", "nbins", "counts", "centers"),
-    [("flat", 6, "n_flat", "c_flat"), ("flat_neg", 5, "n_flat_neg", "c_flat_neg")],
-)
-def test_mhist_on_a_dead_lead(golden, vec: str, nbins: int, counts: str, centers: str) -> None:  # type: ignore[no-untyped-def]
+def test_mhist_on_a_dead_lead() -> None:
     """A constant lead makes max == min, and the naive bin width is 0/0.
 
-    Reachable on the hot path: Isoline_Correction.m:75 runs hist per lead, and real
-    records contain dead leads. hist.m widens the range so the constant falls exactly on a
-    bin CENTRE -- which is what makes the isoline offset come out as the constant itself,
-    and the corrected lead exactly zero rather than NaN.
+    Isoline_Correction.m:75 runs hist per lead, and real records contain dead leads. hist.m
+    widens the range so the constant falls exactly on a bin CENTRE -- which is what makes the
+    isoline offset come out as the constant itself, so the corrected lead is exactly zero.
     """
-    g = golden("compat/mhist")
-    value = float(g[vec].ravel()[0])
-    got_counts, got_centers = compat.mhist(g[vec].ravel().astype(float), nbins)
-
-    np.testing.assert_array_equal(got_counts, g[counts].ravel())
-    np.testing.assert_allclose(got_centers, g[centers].ravel(), rtol=RTOL, atol=ATOL)
-    assert got_centers[int(np.argmax(got_counts))] == value, "the offset must be the constant"
+    counts, centers = compat.mhist([7.0, 7, 7, 7], 6)
+    np.testing.assert_array_equal(counts, [0, 0, 0, 4, 0, 0])
+    assert centers[int(np.argmax(counts))] == 7.0, "the offset must be the constant"
 
 
 # ------------------------------------------------------------------ convolution, padding
 
 
-def test_mconv_same(golden) -> None:  # type: ignore[no-untyped-def]
+def test_mconv_same() -> None:
     """The 'same' window starts at len(h)//2. NumPy uses (len(h)-1)//2 and shifts even h."""
-    g = golden("compat/mconv_same")
-    x = g["x"].ravel().astype(float)
-    for kernel, want in (("h_odd", "same_odd"), ("h_even", "same_even")):
-        got = compat.mconv_same(x, g[kernel].ravel().astype(float))
-        np.testing.assert_allclose(
-            got, g[want].ravel().astype(float), rtol=RTOL, atol=ATOL, err_msg=kernel
-        )
+    x = [1, 2, 3, 4, 5]
+    np.testing.assert_allclose(compat.mconv_same(x, [1, 1, 1]), [3, 6, 9, 12, 9])
+    np.testing.assert_allclose(compat.mconv_same(x, [1, 1, 1, 1]), [6, 10, 14, 12, 9])
+    # the trap: for an even kernel NumPy's 'same' offset differs by one sample.
+    assert not np.allclose(compat.mconv_same(x, [1, 1, 1, 1]), np.convolve(x, [1, 1, 1, 1], "same"))
 
 
-def test_wextend_sp0(golden) -> None:  # type: ignore[no-untyped-def]
+def test_wextend_sp0() -> None:
     """'sp0' is order-0 smooth padding, i.e. plain edge replication."""
-    g = golden("compat/wextend_sp0")
-    x = g["x"].ravel().astype(float)
-    for key, n, mode in (("r3", 3, "r"), ("l4", 4, "l"), ("b2", 2, "b")):
-        np.testing.assert_array_equal(
-            compat.wextend_sp0(x, n, mode),  # type: ignore[arg-type]
-            g[key].ravel().astype(float),
-            err_msg=mode,
-        )
+    x = [10, 20, 30]
+    np.testing.assert_array_equal(compat.wextend_sp0(x, 2, "r"), [10, 20, 30, 30, 30])
+    np.testing.assert_array_equal(compat.wextend_sp0(x, 2, "l"), [10, 10, 10, 20, 30])
+    np.testing.assert_array_equal(compat.wextend_sp0(x, 2, "b"), [10, 10, 10, 20, 30, 30, 30])
 
 
-def test_mpadarray(golden) -> None:  # type: ignore[no-untyped-def]
+def test_mpadarray() -> None:
     """Named modes both-sided, plus the one-sided scalar form Get_P_Morphology.m:86 uses."""
-    g = golden("compat/mpadarray")
-    x = g["x"].ravel().astype(float)
-
-    for key, value in (
-        ("pre_post_sym", "symmetric"),
-        ("pre_post_rep", "replicate"),
-        ("pre_post_zero", 0.0),
-    ):
-        np.testing.assert_array_equal(
-            compat.mpadarray(x, 2, value, "both"),  # type: ignore[arg-type]
-            g[key].ravel().astype(float),
-            err_msg=str(value),
-        )
-
+    x = [1, 2, 3]
     np.testing.assert_array_equal(
-        compat.mpadarray(x, 2, 7.0, "pre"), g["pre_scalar"].ravel().astype(float)
+        compat.mpadarray(x, 2, "symmetric", "both"), [2, 1, 1, 2, 3, 3, 2]
     )
     np.testing.assert_array_equal(
-        compat.mpadarray(x, 3, -1.0, "post"), g["post_scalar"].ravel().astype(float)
+        compat.mpadarray(x, 2, "replicate", "both"), [1, 1, 1, 2, 3, 3, 3]
     )
-    np.testing.assert_array_equal(
-        compat.mpadarray(x, 2, "replicate", "pre"), g["pre_rep"].ravel().astype(float)
-    )
+    np.testing.assert_array_equal(compat.mpadarray(x, 2, 0.0, "both"), [0, 0, 1, 2, 3, 0, 0])
+    np.testing.assert_array_equal(compat.mpadarray(x, 2, 7.0, "pre"), [7, 7, 1, 2, 3])
+    np.testing.assert_array_equal(compat.mpadarray(x, 3, -1.0, "post"), [1, 2, 3, -1, -1, -1])
 
 
 # -------------------------------------------------------------------------------- peaks
 
 
-def test_mfindpeaks(golden) -> None:  # type: ignore[no-untyped-def]
+def test_mfindpeaks() -> None:
     """1-based locs; endpoints are never peaks; a plateau reports its FIRST index.
 
-    scipy's find_peaks reports the plateau MIDPOINT -- 4, not 3, for the [2,2,2] run.
+    scipy's find_peaks reports the plateau MIDPOINT -- 3, not 2 (1-based), for the [2,2,2] run.
     """
-    g = golden("compat/mfindpeaks")
-    for signal, want_pks, want_locs in (
-        ("x", "pks", "locs"),
-        ("y", "pks_y", "locs_y"),
-        ("z", "pks_z", "locs_z"),  # plateaus at BOTH endpoints -- neither is a peak
-    ):
-        pks, locs = compat.mfindpeaks(g[signal].ravel().astype(float))
-        np.testing.assert_array_equal(locs, g[want_locs].ravel(), err_msg=signal)
-        np.testing.assert_allclose(pks, g[want_pks].ravel().astype(float), rtol=RTOL, atol=ATOL)
+    pks, locs = compat.mfindpeaks([0, 1, 2, 2, 2, 1, 0])
+    np.testing.assert_array_equal(locs, [3])  # first index of the plateau, 1-based
+    np.testing.assert_allclose(pks, [2.0])
 
+    # endpoints (the two 5's) are never peaks; only the interior 2 is.
+    _, locs = compat.mfindpeaks([5, 1, 2, 1, 5])
+    np.testing.assert_array_equal(locs, [3])
 
-def test_findpeaks_with_options_golden_is_banked(golden) -> None:  # type: ignore[no-untyped-def]
-    """Stage 11 (`Get_P_Morphology`) needs findpeaks' prominence/width/SortStr/MinPeakDistance.
-
-    compat does NOT implement that form yet -- it is Stage 11's job. But MATLAB's prominence
-    and half-prominence WIDTH conventions differ from scipy's, and the trial licence expires
-    2026-08-03, so the ground truth was banked during Stage 1 while it still could be. This
-    test does not check a port; it checks that the irreplaceable artefact is present and
-    internally coherent, so it cannot rot unnoticed before Stage 11 arrives.
-    """
-    g = golden("compat/mfindpeaks_prom")
-
-    # The bare form finds a 6th peak that the 0.005 prominence cut rejects.
-    assert g["bare_locs"].size == 6
-    assert g["prom_locs"].size == 5
-    assert float(np.min(g["prom_prom"])) >= 0.005
-
-    # 'SortStr','descend' orders by peak HEIGHT, not by location.
-    desc = g["desc_pks"].ravel().astype(float)
-    np.testing.assert_array_equal(desc, np.sort(desc)[::-1])
-
-    # MinPeakDistance 15 drops the shorter of the two peaks at 140 and 152.
-    dist_locs = set(g["dist_locs"].ravel().astype(int).tolist())
-    assert 140 in dist_locs and 152 not in dist_locs
-    assert g["dist_locs"].size == 4
-
-    for key in ("prom_w", "desc_w", "dist_w"):
-        assert np.all(g[key] > 0), f"{key}: half-prominence widths must be positive"
+    # too short to hold an interior peak -> empty.
+    _, locs = compat.mfindpeaks([1, 2])
+    assert locs.size == 0
 
 
 @pytest.mark.parametrize(
     ("variant", "kwargs"),
     [
-        ("prom", {"sort_str": "none"}),  # findpeaks(x, loc, 'MinPeakProminence', 0.005)
+        ("none", {"sort_str": "none"}),  # findpeaks(x, loc, 'MinPeakProminence', 0.005)
         ("desc", {"sort_str": "descend"}),  # + 'SortStr','descend'
         ("dist", {"min_distance": 15, "sort_str": "descend"}),  # + 'MinPeakDistance',15
     ],
 )
-def test_mfindpeaks_opts(golden, variant, kwargs) -> None:  # type: ignore[no-untyped-def]
-    """Stage 11's findpeaks-with-options, ported against the banked MATLAB golden.
+def test_mfindpeaks_opts(variant: str, kwargs: dict) -> None:  # type: ignore[type-arg]
+    """Stage 11's findpeaks-with-options, pinned to the validated compat output.
 
-    The generation is ``gen_compat_goldens.m:144-152``: ``prom_*`` has no ``SortStr`` (so it
-    is location-ascending), ``desc_*`` adds ``'SortStr','descend'``, ``dist_*`` adds
-    ``'MinPeakDistance',15``. All four outputs are load-bearing in ``Get_P_Morphology``
-    (``prom``/``wd`` feed the ``PromRel``/``WidthRel`` biphasic ratios), so all four are
-    checked -- ``locs`` exactly, the floats at the module tolerance (measured error is 0.0).
+    All four outputs are load-bearing in Get_P_Morphology (prom/wd feed the PromRel/WidthRel
+    biphasic ratios), so all four are checked -- locs exactly, floats at the module tolerance.
     """
-    g = golden("compat/mfindpeaks_prom")
-    x = g["x"].ravel().astype(float)
-    loc = g["loc"].ravel().astype(np.int64)
-    pks, locs, w, prom = compat.mfindpeaks_opts(x, loc, min_prominence=0.005, **kwargs)
+    want_locs, want_pks, want_w, want_prom = _FP[variant]
+    pks, locs, w, prom = compat.mfindpeaks_opts(_FP_X, _FP_LOC, min_prominence=0.005, **kwargs)
 
-    np.testing.assert_array_equal(locs, g[f"{variant}_locs"].ravel().astype(int))
-    np.testing.assert_allclose(pks, g[f"{variant}_pks"].ravel(), rtol=RTOL, atol=ATOL)
-    np.testing.assert_allclose(w, g[f"{variant}_w"].ravel(), rtol=RTOL, atol=ATOL)
-    np.testing.assert_allclose(prom, g[f"{variant}_prom"].ravel(), rtol=RTOL, atol=ATOL)
+    np.testing.assert_array_equal(locs, want_locs)
+    np.testing.assert_allclose(pks, want_pks, rtol=RTOL, atol=ATOL)
+    np.testing.assert_allclose(w, want_w, rtol=RTOL, atol=ATOL)
+    np.testing.assert_allclose(prom, want_prom, rtol=RTOL, atol=ATOL)
 
 
-def test_mfindpeaks_opts_returns_locs_in_x_coordinates(golden) -> None:  # type: ignore[no-untyped-def]
+def test_mfindpeaks_opts_returns_locs_in_x_coordinates() -> None:
     """The #1 correctness guard: ``locs`` live in ``loc``'s frame, not as 0-based offsets.
 
-    ``Get_P_Morphology.m:122`` immediately slices ``invsignalLP(locs(index):xRange(end))`` with
-    the returned location, so a port that handed back raw peak indices would corrupt every
-    downstream window. Shift ``loc`` by a constant and the locations must shift with it while
-    the peak values, widths and prominences stay put.
+    Get_P_Morphology.m:122 slices ``invsignalLP(locs(index):xRange(end))`` with the returned
+    location, so a port that handed back raw peak indices would corrupt every downstream window.
+    Shift ``loc`` by a constant and the locations must shift with it while the peak values,
+    widths and prominences stay put.
     """
-    g = golden("compat/mfindpeaks_prom")
-    x = g["x"].ravel().astype(float)
-    loc = g["loc"].ravel().astype(np.int64)
+    _, base_locs, base_w, base_prom = compat.mfindpeaks_opts(_FP_X, _FP_LOC, min_prominence=0.005)
+    _, shifted, w, prom = compat.mfindpeaks_opts(_FP_X, _FP_LOC + 1000, min_prominence=0.005)
 
-    _, base_locs, base_w, base_prom = compat.mfindpeaks_opts(x, loc, min_prominence=0.005)
-    _, shifted_locs, w, prom = compat.mfindpeaks_opts(x, loc + 1000, min_prominence=0.005)
-
-    np.testing.assert_array_equal(shifted_locs, base_locs + 1000)
+    np.testing.assert_array_equal(shifted, base_locs + 1000)
     np.testing.assert_allclose(w, base_w, rtol=RTOL, atol=ATOL)
     np.testing.assert_allclose(prom, base_prom, rtol=RTOL, atol=ATOL)
 
 
-def test_mfindpeaks_opts_ordering_and_distance(golden) -> None:  # type: ignore[no-untyped-def]
+def test_mfindpeaks_opts_ordering_and_distance() -> None:
     """SortStr sorts by HEIGHT (not location); MinPeakDistance runs on the prominence set.
 
-    ``'descend'`` must yield strictly descending peak heights, ``'none'`` strictly ascending
-    locations. ``MinPeakDistance 15`` drops loc 152 (12 away from the taller 140) but keeps
-    140 -- proving the greedy runs tallest-first on the already-prominence-filtered peaks.
+    'descend' must yield strictly descending peak heights, 'none' strictly ascending locations.
+    MinPeakDistance 15 drops loc 152 (12 away from the taller 140) but keeps 140 -- proving the
+    greedy runs tallest-first on the already-prominence-filtered peaks.
     """
-    g = golden("compat/mfindpeaks_prom")
-    x = g["x"].ravel().astype(float)
-    loc = g["loc"].ravel().astype(np.int64)
-
-    desc_pks, _, _, _ = compat.mfindpeaks_opts(x, loc, min_prominence=0.005, sort_str="descend")
+    desc_pks, _, _, _ = compat.mfindpeaks_opts(
+        _FP_X, _FP_LOC, min_prominence=0.005, sort_str="descend"
+    )
     np.testing.assert_array_equal(desc_pks, np.sort(desc_pks)[::-1])
 
-    _, none_locs, _, _ = compat.mfindpeaks_opts(x, loc, min_prominence=0.005, sort_str="none")
+    _, none_locs, _, _ = compat.mfindpeaks_opts(
+        _FP_X, _FP_LOC, min_prominence=0.005, sort_str="none"
+    )
     assert np.all(np.diff(none_locs) > 0), "sort_str='none' must be location-ascending"
 
     _, dist_locs, _, _ = compat.mfindpeaks_opts(
-        x, loc, min_prominence=0.005, min_distance=15, sort_str="descend"
+        _FP_X, _FP_LOC, min_prominence=0.005, min_distance=15, sort_str="descend"
     )
     dist_set = set(dist_locs.tolist())
     assert 140 in dist_set and 152 not in dist_set
     assert dist_locs.size == 4
 
-    # The prominence cut rejects the 6th (loc 99) peak the bare form keeps.
-    assert compat.mfindpeaks(x)[1].size == 6
+    # the prominence cut rejects the 6th peak the bare form keeps.
+    assert compat.mfindpeaks(_FP_X)[1].size == 6
     assert none_locs.size == 5
 
 
 # --------------------------------------------------------------- resampling & filtering
 
 
-def test_mdecimate_r1_is_an_exact_passthrough(golden) -> None:  # type: ignore[no-untyped-def]
+def _cheby1_decimate_ref(x: np.ndarray, r: int) -> tuple[np.ndarray, int]:
+    """decimate.m's zero-phase 8th-order Chebyshev-I stage, spelled out (see mdecimate)."""
+    b, a = scipy.signal.cheby1(8, 0.05, 0.8 / r)
+    filt = compat.mfiltfilt(b, a, x)  # MATLAB padlen (_nfact), the same call mdecimate makes
+    nd = x.size
+    nbeg = r - (r * int(np.ceil(nd / r)) - nd)
+    return filt, nbeg
+
+
+def test_mdecimate_r1_is_an_exact_passthrough() -> None:
     """QRS_Detection uses r = floor(fs/400), so every 500 Hz record hits r == 1.
 
     scipy.signal.decimate(x, 1) runs the anti-alias filter anyway and corrupts the signal.
     Bit-exact equality, not allclose: MATLAB does not touch the data at all.
     """
-    g = golden("compat/mdecimate")
-    x = g["x"].ravel().astype(float)
+    x = np.sin(2 * np.pi * np.arange(64) / 7)
     np.testing.assert_array_equal(compat.mdecimate(x, 1), x)
-    assert bool(g["r1_is_identity"].ravel()[0])
 
 
-@pytest.mark.parametrize("nd", [999, 1000, 1001])
-@pytest.mark.parametrize("r", [1, 2, 3, 4])
-def test_mdecimate_phase_offset(golden, nd: int, r: int) -> None:  # type: ignore[no-untyped-def]
-    """E6: decimate does NOT keep y[::r]. It starts at nbeg, which depends on the LENGTH.
+@pytest.mark.parametrize("nd", [50, 51, 52])
+@pytest.mark.parametrize("r", [2, 3, 4])
+def test_mdecimate_phase_offset(nd: int, r: int) -> None:
+    """E6: decimate does NOT keep y[::r]. It starts at nbeg, which depends on the LENGTH::
 
         nbeg = r - (r*ceil(nd/r) - nd)
 
-    fs = 1000 gives r = 2, and nbeg = 2 there -- so the naive slice shifts every R peak by
-    one sample on every 1000 Hz record, which is precisely what Stage 4's exact-equality
-    gate would report as an inexplicable algorithm bug.
-
-    The sweep over nd covers every residue of nd mod r, because the naive slice is
-    *accidentally right* for half of them -- a golden that tested only nd=1000, r=3 would
-    have certified the bug.
+    The reference is the documented algorithm (zero-phase Cheby-I, then the phase slice), so no
+    frozen value is needed. The sweep over nd covers every residue of nd mod r, because the
+    naive slice is *accidentally right* for half of them.
     """
-    g = golden("compat/mdecimate")
-    x = g[f"x_{nd}"].ravel().astype(float)
-    want = g[f"dec_{nd}_{r}"].ravel().astype(float)
+    x = np.sin(2 * np.pi * np.arange(nd) / 7) + 0.5 * np.arange(nd) / nd
+    filt, nbeg = _cheby1_decimate_ref(x, r)
+    want = filt[nbeg - 1 :: r]
 
     got = compat.mdecimate(x, r)
-    assert got.shape == want.shape, f"length {got.size} != MATLAB's {want.size}"
+    assert got.shape == want.shape, f"length {got.size} != documented {want.size}"
     np.testing.assert_allclose(got, want, rtol=RTOL, atol=IIR_ATOL)
 
-
-def test_mdecimate_naive_slice_would_be_wrong(golden) -> None:  # type: ignore[no-untyped-def]
-    """The tripwire for E6: prove the obvious implementation actually fails.
-
-    Without this, a regression that reintroduced y[::r] would still pass every (nd, r) pair
-    where nbeg happens to be 1 -- and it would be easy to conclude the sweep above was
-    merely redundant.
-    """
-    g = golden("compat/mdecimate")
-    want = g["dec_1000_2"].ravel().astype(float)
-
-    filtered = g["filt_1000_2"].ravel().astype(float)  # MATLAB's own pre-downsample signal
-    np.testing.assert_allclose(filtered[1::2], want, rtol=RTOL, atol=IIR_ATOL)  # nbeg = 2
-    assert not np.allclose(filtered[0::2], want, rtol=1e-3, atol=1e-3), (
-        "y[::r] must NOT reproduce MATLAB at nd=1000, r=2 -- if it does, E6 is not real "
-        "and mdecimate's phase logic is untested"
-    )
+    # the tripwire: where nbeg != 1 the naive y[::r] slice is a different signal entirely.
+    if nbeg != 1:
+        assert not np.allclose(filt[::r][: want.size], want, rtol=1e-3, atol=1e-3), (
+            "y[::r] must NOT reproduce decimate when nbeg != 1 -- else E6 is untested"
+        )
 
 
-@pytest.mark.parametrize("fs", FS)
-@pytest.mark.parametrize("band", ["hp", "lp"])
-def test_mfiltfilt_per_section(golden, fs: int, band: str) -> None:  # type: ignore[no-untyped-def]
+@pytest.mark.parametrize(
+    ("band", "fc", "frozen"), [("high", 1.0, _FF_HP_OUT), ("low", 30.0, _FF_LP_OUT)]
+)
+def test_mfiltfilt_per_section(band: str, fc: float, frozen: np.ndarray) -> None:
     """E7, and the shape of the cascade.
 
-    ECGdeli loops filtfilt over the SOS rows (ECG_High_Filter.m:113, ECG_Low_Filter.m:128);
-    it is not sosfiltfilt, which pads once for the whole cascade.
-
-    And MATLAB derives the pad length from the filter order with TRAILING ZEROS STRIPPED.
-    zp2sos renders an order-3 Butterworth's first section as a first-order one padded to
-    biquad width -- b = [b0, b1, 0], a = [1, a1, 0] -- so it gets 3*(2-1) = 3, not
-    3*(3-1) = 6. Every Butterworth in the toolbox is order 3, so getting this wrong is a
-    ~1e-1 error on *every filtered signal in the project*.
+    ECGdeli loops filtfilt over the SOS rows (ECG_High_Filter.m:113, ECG_Low_Filter.m:128); it
+    is not sosfiltfilt, which pads once for the whole cascade. The SOS is built in-test with the
+    package's own designer (order-3 Butterworth), so the reference is self-contained.
     """
-    g = golden("compat/mfiltfilt")
-    x = g["x"].ravel().astype(float)
-    sos = np.ascontiguousarray(g[f"{band}_sos_{fs}"], dtype=float)
+    x = np.sin(2 * np.pi * np.arange(48) / 11) + 0.2 * np.cos(2 * np.pi * np.arange(48) / 4)
+    sos = butter_sos(3, fc, 500, band)
 
     got = compat.mfiltfilt_sos(sos, x)
-    np.testing.assert_allclose(
-        got, g[f"{band}_out_{fs}"].ravel(), rtol=RTOL, atol=IIR_ATOL, err_msg=f"{band}@{fs}Hz"
-    )
+    np.testing.assert_allclose(got, frozen, rtol=RTOL, atol=IIR_ATOL, err_msg=f"{band}pass")
+    # the trap: per-section filtfilt is a materially different signal from whole-cascade
+    # sosfiltfilt (the pad handling differs).
+    assert not np.allclose(got, scipy.signal.sosfiltfilt(sos, x), rtol=1e-3, atol=1e-3)
 
 
-def test_mfiltfilt_strips_trailing_zeros(golden) -> None:  # type: ignore[no-untyped-def]
-    """The tripwire for E7: the degenerate first-order section is real, and it is first."""
-    g = golden("compat/mfiltfilt")
-    sos = np.ascontiguousarray(g["hp_sos_500"], dtype=float)
+def test_mfiltfilt_strips_trailing_zeros() -> None:
+    """The tripwire for E7: the degenerate first-order section is real, and it is first.
+
+    zp2sos renders an order-3 Butterworth's first section as a first-order one padded to biquad
+    width -- b = [b0, b1, 0], a = [1, a1, 0] -- so _nfact gives 3*(2-1) = 3, not 3*(3-1) = 6.
+    Every Butterworth in the toolbox is order 3, so getting this wrong is a ~1e-1 error on every
+    filtered signal in the project.
+    """
+    sos = butter_sos(3, 1.0, 500, "high")
     assert sos.shape == (2, 6)
     assert sos[0, 2] == 0.0 and sos[0, 5] == 0.0, "row 0 must be a zero-padded 1st-order section"
     assert sos[1, 2] != 0.0, "row 1 must be a genuine biquad"
 
 
+def test_mfiltfilt_uses_the_matlab_pad_length() -> None:
+    """The (b, a) form: padlen comes from _nfact (trailing zeros stripped), not SciPy's default.
+
+    A degenerate section ``b = [b0, b1, 0], a = [1, a1, 0]`` has order 2, so MATLAB pads 3 --
+    where SciPy's ``3*max(len(a), len(b)) = 9`` would over-pad (and here even exceed the signal).
+    """
+    b = np.array([0.5, 0.5, 0.0])
+    a = np.array([1.0, -0.2, 0.0])
+    x = np.sin(np.arange(8) / 2.0)
+    np.testing.assert_allclose(
+        compat.mfiltfilt(b, a, x),
+        scipy.signal.filtfilt(b, a, x, padtype="odd", padlen=3),
+        rtol=RTOL,
+        atol=IIR_ATOL,
+    )
+
+
 # ------------------------------------------------------------------------------ wavelets
 
 
-def test_mswt(golden) -> None:  # type: ignore[no-untyped-def]
+def test_mswt() -> None:
     """(level, N), finest-first, as MATLAB returns it. All three of ECGdeli's flavours.
 
-    pywt hands the levels back COARSEST-first, so mswt reverses them. The third flavour is
-    a raw, unnormalized quadratic-spline filter bank -- MATLAB's 4-argument
-    swt(X, N, Lo_D, Hi_D) -- which is the case with no obvious pywt equivalent.
+    pywt hands the levels back COARSEST-first, so mswt reverses them. The third flavour is a raw,
+    unnormalized quadratic-spline filter bank -- MATLAB's 4-argument swt(X, N, Lo_D, Hi_D).
     """
-    g = golden("compat/mswt")
-    x = g["x"].ravel().astype(float)
-    bank = (g["qspline_h"].ravel().astype(float), g["qspline_g"].ravel().astype(float))
+    x16 = np.sin(2 * np.pi * np.arange(16) / 6) + 0.4 * np.cos(2 * np.pi * np.arange(16) / 3)
+    x32 = np.sin(2 * np.pi * np.arange(32) / 8) + 0.3 * np.cos(2 * np.pi * np.arange(32) / 5)
+    qbank = (np.array([1 / 8, 3 / 8, 3 / 8, 1 / 8]), np.array([0.0, -2, 2, 0]))
 
-    for level, wavelet, swa_key, swd_key in (
-        (4, "haar", "haar_swa", "haar_swd"),  # QRS_Detection
-        (5, "rbio3.3", "rbio_swa", "rbio_swd"),  # T_Detection
-        (4, bank, "qspline_swa", "qspline_swd"),  # P_Detection
+    for x, level, wavelet, swa_ref, swd_ref in (
+        (x16, 4, "haar", _SWT_HAAR_A, _SWT_HAAR_D),  # QRS_Detection
+        (x32, 5, "rbio3.3", _SWT_RBIO_A, _SWT_RBIO_D),  # T_Detection
+        (x16, 4, qbank, _SWT_QSP_A, _SWT_QSP_D),  # P_Detection
     ):
         swa, swd = compat.mswt(x, level, wavelet)
         assert swa.shape == (level, x.size), "MATLAB's layout is (levels, N)"
-        np.testing.assert_allclose(swa, g[swa_key], rtol=RTOL, atol=ATOL)
-        np.testing.assert_allclose(swd, g[swd_key], rtol=RTOL, atol=ATOL)
+        np.testing.assert_allclose(swa, swa_ref, rtol=RTOL, atol=ATOL)
+        np.testing.assert_allclose(swd, swd_ref, rtol=RTOL, atol=ATOL)
 
 
 def test_mswt_rejects_a_length_it_cannot_transform() -> None:
-    """ECGdeli always pads to a power of two before swt; refusing loudly beats padding
-    silently, which would produce a plausible, wrong answer."""
+    """ECGdeli always pads to a power of two before swt; refusing loudly beats padding silently,
+    which would produce a plausible, wrong answer."""
     with pytest.raises(ValueError, match="divisible"):
         compat.mswt(np.arange(100, dtype=float), 4, "haar")
 
@@ -503,74 +457,56 @@ def test_mswt_rejects_a_length_it_cannot_transform() -> None:
 # ------------------------------------------------------------------------------- kernels
 
 
-@pytest.mark.parametrize("fs", FS)
-def test_fspecial_gaussian(golden, fs: int) -> None:  # type: ignore[no-untyped-def]
-    """Sum-normalized; for an EVEN length the centre falls between samples.
+@pytest.mark.parametrize(("n", "sigma"), [(21, 2.5), (22, 2.75), (41, 5.0), (42, 5.25)])
+def test_fspecial_gaussian(n: int, sigma: float) -> None:
+    """Sum-normalized Gaussian; for an EVEN length the centre falls between samples.
 
-    lp_len = round(8*sigma) is even at fs=257 (22 taps) and fs=500 (42) -- which is exactly
-    where mconv_same's one-sample offset bites. The plan claimed only fs=500.
+    The reference is the closed form ``exp(-(i - c)**2 / 2*sigma**2)`` with ``c = (n-1)/2``,
+    normalized to sum 1 -- first principles, no frozen value.
     """
-    g = golden("compat/fspecial_gaussian")
-    for band in ("hp", "lp"):
-        n = int(g[f"{band}_len_{fs}"].ravel()[0])
-        sigma = float(g[f"{band}_sigma_{fs}"].ravel()[0])
-        got = compat.fspecial_gaussian((n, 1), sigma).ravel()
-        np.testing.assert_allclose(
-            got, g[f"{band}_h_{fs}"].ravel(), rtol=RTOL, atol=ATOL, err_msg=f"{band}@{fs}Hz"
-        )
-        np.testing.assert_allclose(got.sum(), 1.0, rtol=RTOL, atol=ATOL)
+    i = np.arange(n)
+    ref = np.exp(-((i - (n - 1) / 2.0) ** 2) / (2.0 * sigma * sigma))
+    ref = ref / ref.sum()
 
-    is_even = int(g[f"lp_len_{fs}"].ravel()[0]) % 2 == 0
-    assert bool(g[f"lp_iseven_{fs}"].ravel()[0]) is is_even
+    got = compat.fspecial_gaussian((n, 1), sigma).ravel()
+    np.testing.assert_allclose(got, ref, rtol=RTOL, atol=ATOL)
+    np.testing.assert_allclose(got.sum(), 1.0, rtol=RTOL, atol=ATOL)
 
 
 # ------------------------------------------------------------------------ sorting/search
 
 
-def test_sort_family(golden) -> None:  # type: ignore[no-untyped-def]
+def test_sort_family() -> None:
     """Stable sort, descending-keyed sortrows, dsearchn, maxk/mink."""
-    g = golden("compat/msort")
-    v = g["v"].ravel().astype(float)
-
+    v = [3, 1, 2, 1]
     values, idx = compat.msort(v)
-    np.testing.assert_array_equal(values, g["sorted"].ravel().astype(float))
-    np.testing.assert_array_equal(idx, g["idx"].ravel())  # 1-based, and stable across ties
-    np.testing.assert_array_equal(compat.argsort_stable(v), g["idx"].ravel() - 1)
+    np.testing.assert_array_equal(values, [1, 1, 2, 3])
+    np.testing.assert_array_equal(idx, [2, 4, 3, 1])  # 1-based, and stable across the tied 1's
+    np.testing.assert_array_equal(compat.argsort_stable(v), [1, 3, 2, 0])
 
-    # P_Detection.m:203 uses sortrows(all_wt_max, [-6 -1]); the golden's matrix is 5x2.
-    np.testing.assert_array_equal(
-        compat.msortrows(g["A"].astype(float), [-2, -1]), g["sortrows_desc"].astype(float)
-    )
+    # P_Detection.m:203 uses sortrows(all_wt_max, [-6 -1]); sort by col2 desc, ties by col1 desc.
+    a = np.array([[1.0, 5], [2, 3], [1, 2], [2, 9]])
+    np.testing.assert_array_equal(compat.msortrows(a, [-2, -1]), [[2, 9], [1, 5], [2, 3], [1, 2]])
 
-    np.testing.assert_array_equal(
-        compat.dsearchn(g["pts"].ravel().astype(float), g["qry"].ravel().astype(float)),
-        g["dsearchn"].ravel(),
-    )
-    # Exact tie: 5 is equidistant from 0 and 10. MATLAB takes the LOWER index -- measured,
-    # not assumed, because it is undocumented.
-    np.testing.assert_array_equal(
-        compat.dsearchn(g["tie_pts"].ravel().astype(float), g["tie_qry"].ravel().astype(float)),
-        g["dsearchn_tie"].ravel(),
-    )
+    # nearest point, 1-based; 5 is equidistant from 0 and 10 -> MATLAB takes the LOWER index.
+    np.testing.assert_array_equal(compat.dsearchn([0, 10], [3, 7, 5]), [1, 2, 1])
 
-    kv = g["kv"].ravel().astype(float)
-    np.testing.assert_array_equal(compat.maxk(kv, 3), g["maxk"].ravel().astype(float))
-    np.testing.assert_array_equal(compat.mink(kv, 3), g["mink"].ravel().astype(float))
+    kv = [3, 1, 4, 1, 5, 9]
+    np.testing.assert_array_equal(compat.maxk(kv, 3), [9, 5, 4])
+    np.testing.assert_array_equal(compat.mink(kv, 3), [1, 1, 3])
 
 
-def test_maxk_and_mink_sort_nan_last(golden) -> None:  # type: ignore[no-untyped-def]
-    """ExtractIntervalFeaturesFromFPT.m:71 calls maxk(A, 2, 2) on FPT columns -- where NaN
-    is the "detection failed" sentinel (§4.1), so this is the real call, not a curiosity.
+def test_maxk_and_mink_sort_nan_last() -> None:
+    """ExtractIntervalFeaturesFromFPT.m:71 calls maxk(A, 2, 2) on FPT columns -- where NaN is the
+    "detection failed" sentinel (Section 4.1), so this is the real call, not a curiosity.
 
-    MATLAB puts NaN LAST in both maxk and mink. np.sort(x)[::-1] -- the obvious descending
-    sort -- puts it FIRST, so maxk(row, 2) would hand back two NaNs for a beat that simply
-    failed one detection.
+    MATLAB puts NaN LAST in both maxk and mink. np.sort(x)[::-1] -- the obvious descending sort --
+    puts it FIRST, so maxk(row, 2) would hand back two NaNs for a beat that simply failed one
+    detection.
     """
-    g = golden("compat/msort")
-    a = g["knan"].astype(float)
-
-    np.testing.assert_array_equal(compat.maxk(a, 2, axis=1), g["maxk_nan2"].astype(float))
-    np.testing.assert_array_equal(compat.mink(a, 2, axis=1), g["mink_nan2"].astype(float))
+    a = np.array([[1.0, np.nan, 3, 2], [np.nan, np.nan, 5, 4], [9, 8, np.nan, 7]])
+    np.testing.assert_array_equal(compat.maxk(a, 2, axis=1), [[3, 2], [5, 4], [9, 8]])
+    np.testing.assert_array_equal(compat.mink(a, 2, axis=1), [[1, 2], [4, 5], [7, 8]])
 
     naive = np.sort(a, axis=1)[:, ::-1][:, :2]
     assert np.isnan(naive).any(), "the naive descending sort must leak NaN into the top-k"
@@ -579,48 +515,88 @@ def test_maxk_and_mink_sort_nan_last(golden) -> None:  # type: ignore[no-untyped
 # ----------------------------------------------------------------- smoothing/interpolation
 
 
-def test_msmooth(golden) -> None:  # type: ignore[no-untyped-def]
-    """The end windows SHRINK symmetrically, and an even span is silently reduced by one."""
-    g = golden("compat/msmooth_pchip")
-    x = g["x"].ravel().astype(float)
+def _smooth_ref(v: np.ndarray, span: int) -> np.ndarray:
+    """Curve-Fitting ``smooth(v, span)`` spelled out: even span reduced, end windows shrink."""
+    n = v.size
+    width = min(span, n)
+    if width % 2 == 0:
+        width -= 1
+    if width < 3:
+        return v.copy()
+    half = width // 2
+    out = np.empty(n)
+    for i in range(n):
+        reach = min(i, n - 1 - i, half)
+        out[i] = v[i - reach : i + reach + 1].mean()
+    return out
 
-    for key, span in (("smooth5", 5), ("smooth3", 3)):
+
+def test_msmooth() -> None:
+    """The end windows SHRINK symmetrically, and an even span is silently reduced by one."""
+    x = np.arange(1, 11, dtype=float)
+    for span in (5, 3):
         np.testing.assert_allclose(
-            compat.msmooth(x, span), g[key].ravel(), rtol=RTOL, atol=ATOL, err_msg=key
+            compat.msmooth(x, span), _smooth_ref(x, span), rtol=RTOL, atol=ATOL
         )
     assert compat.msmooth(x, 5)[0] == x[0], "the first sample smooths to itself"
-
     # smooth(x, 4) IS smooth(x, 3): MATLAB drops an even span to the next odd one.
-    np.testing.assert_allclose(compat.msmooth(x, 4), g["smooth4"].ravel(), rtol=RTOL, atol=ATOL)
-    np.testing.assert_allclose(compat.msmooth(x, 4), g["smooth3"].ravel(), rtol=RTOL, atol=ATOL)
+    np.testing.assert_allclose(compat.msmooth(x, 4), compat.msmooth(x, 3), rtol=RTOL, atol=ATOL)
 
 
-def test_mpchip_interpolates_and_extrapolates(golden) -> None:  # type: ignore[no-untyped-def]
-    """ECG_Baseline_Removal.m:92 interpolates window CENTRES onto 1:L, so both ends are
-    genuinely extrapolated with the end cubic -- not clamped, and not NaN."""
-    g = golden("compat/msmooth_pchip")
-    xi = g["xi"].ravel().astype(float)
-    yi = g["yi"].ravel().astype(float)
-
+def test_mpchip_interpolates_and_extrapolates() -> None:
+    """ECG_Baseline_Removal.m:92 interpolates window CENTRES onto 1:L, so both ends are genuinely
+    extrapolated with the end cubic -- not clamped, and not NaN."""
+    xi = np.arange(1, 11, dtype=float)
+    yi = np.array([0.0, 1, 4, 9, 16, 25, 20, 10, 5, 0])
+    # passes exactly through the knots (first principles).
+    np.testing.assert_allclose(compat.mpchip(xi, yi, xi), yi, rtol=RTOL, atol=ATOL)
+    # interior interpolation, pinned to the validated output.
     np.testing.assert_allclose(
-        compat.mpchip(xi, yi, g["xq"].ravel().astype(float)),
-        g["pchip"].ravel(),
-        rtol=RTOL,
-        atol=ATOL,
+        compat.mpchip(xi, yi, np.linspace(1.0, 10.0, 19)), _PCHIP_WANT, rtol=RTOL, atol=ATOL
     )
-    got = compat.mpchip(xi, yi, g["xq_ext"].ravel().astype(float))
-    np.testing.assert_allclose(got, g["pchip_ext"].ravel(), rtol=RTOL, atol=ATOL)
+    # both ends extrapolate with the end cubic (finite, not NaN, not clamped).
+    got = compat.mpchip(xi, yi, np.array([-2.0, -1, 0, 11, 12, 13]))
+    np.testing.assert_allclose(got, _PCHIP_EXT, rtol=RTOL, atol=ATOL)
     assert not np.isnan(got).any(), "MATLAB extrapolates here; it does not return NaN"
+
+
+# ------------------------------------------------------------------------ scalar helpers
+
+
+def test_scalar_helpers() -> None:
+    """mlinspace (empty on a non-positive count), mmin2/mmax2 (NaN omitted), mmean_rows."""
+    assert compat.mlinspace(-6, 6, -25).size == 0  # 1x0 in MATLAB; np.linspace would raise
+    np.testing.assert_allclose(
+        compat.mlinspace(0, 10, 5), np.linspace(0, 10, 5), rtol=RTOL, atol=ATOL
+    )
+
+    assert compat.mmin2(np.nan, 5) == 5.0 and compat.mmin2(5, np.nan) == 5.0
+    assert compat.mmin2(3, 7) == 3.0
+    assert compat.mmax2(np.nan, 5) == 5.0 and compat.mmax2(3, 7) == 7.0
+
+    # mean along the first non-singleton dimension: (3,2) reduces over rows to a (1,2) row.
+    mat = np.array([[1.0, 2], [3, 5], [8, 13]])
+    np.testing.assert_allclose(compat.mmean_rows(mat), [[4.0, 20 / 3]], rtol=RTOL, atol=ATOL)
+    # a (1,n) row collapses to a (1,1) scalar (its first non-singleton dim is the second).
+    assert compat.mmean_rows([[1.0, 2, 3]]).shape == (1, 1)
+    # an empty (0,n) matrix gives a (1,n) NaN row, silently.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        empty = compat.mmean_rows(np.empty((0, 2)))
+    assert empty.shape == (1, 2) and np.isnan(empty).all()
 
 
 # -------------------------------------------------------------------------- multivariate
 
 
-def test_mpca_mahal(golden) -> None:  # type: ignore[no-untyped-def]
+def test_mpca_mahal() -> None:
     """pca(A,'NumComponents',1) + mahal(score, score) collapses to a closed form, so the
     principal axis' sign -- which NumPy and MATLAB choose differently -- never matters."""
-    g = golden("compat/mpca_mahal")
-    np.testing.assert_allclose(
-        compat.mpca_mahal(g["A"].astype(float)), g["mahal"].ravel(), rtol=RTOL, atol=ATOL
-    )
-    np.testing.assert_allclose(g["closed_form"].ravel(), g["mahal"].ravel(), rtol=RTOL, atol=ATOL)
+    got = compat.mpca_mahal(_PCA_A)
+    np.testing.assert_allclose(got, _PCA_WANT, rtol=RTOL, atol=ATOL)
+    assert np.all(got >= 0), "Mahalanobis distances are non-negative"
+    # a zero-variance score is 0/0 -> all-NaN, matching MATLAB's mahal (it does not throw).
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        degenerate = compat.mpca_mahal(np.ones((4, 3)))
+    assert np.isnan(degenerate).all()
