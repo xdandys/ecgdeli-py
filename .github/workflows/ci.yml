@@ -33,6 +33,3 @@ jobs:
 
       - name: Test
         run: uv run pytest --cov=ecgdeli --cov-report=term-missing
-
-      - name: Tier-1 golden budget
-        run: make check-size

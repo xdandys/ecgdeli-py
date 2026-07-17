@@ -43,31 +43,14 @@ and "Indexing and the FPT sentinels" in [`DESIGN.md`](DESIGN.md).
 
 ---
 
-## The MATLAB golden harness
+## How it was validated
 
-Everything downstream is validated by diffing Python against MATLAB. Two facts
-shape the harness:
-
-**All three detectors return only `FPT`.** `T_Detection`'s help block advertises
-ten outputs; its declaration has one. So every internal checkpoint — `Dx`,
-`Bound_A/B`, `R_Cell`, `TPOS_vector`, `isoPosition`, `segments_pos` — has to be
-extracted by **instrumenting** the MATLAB source.
-
-**The instrumentation must therefore be provably harmless.** Three gates:
-
-| Gate | Claim | How |
-|---|---|---|
-| **G-instr-1** | The edits are *insert-only* | Strip every `ECGDELI_CKPT` line from the instrumented tree → byte-identical to `porting/original/` |
-| **G-instr-2** ★ | The edits are *inert* | `pristine` / `instrumented-disarmed` / `instrumented-armed` produce **bit-identical** `FPT_MultiChannel` and all 12 `FPT_Cell{i}` |
-| **G-instr-3** | No shadowing | Every ECGdeli function resolves inside the active build tree — re-checked *after* `Annotate_ECG_Multi`, which runs its own `addpath` |
-
-G-instr-1 alone would only show the lines are *removable*. **G-instr-2 is what
-licenses every golden the rig emits.**
-
-```bash
-make instrument-verify    # G-instr-1
-make instrument-inert     # G-instr-2 + G-instr-3   <- the decisive one
-```
+The port was validated bit-for-bit against ECGdeli MATLAB R2026a across the corpus and
+clinically against QTDB/LUDB cardiologist annotations. The MATLAB generation rig has since been
+retired (see `porting/REFACTOR-PLAN.md`, R3a); the permanent regression net is now a pure-Python
+**characterization oracle** — the current pipeline output, frozen over one record per `(db, fs)`
+in both fidelity modes and re-checked by `tests/test_regression.py`. Refresh it with `make oracle`.
+The committed Tier-1 goldens under `tests/goldens/` remain as fast per-stage regression fixtures.
 
 ---
 
@@ -78,24 +61,11 @@ git clone --recurse-submodules <this-repo-url>
 cd ecgdeli-py
 uv sync
 
-make ci                   # ruff + mypy --strict + pytest + golden budget
+make ci                   # ruff + mypy --strict + pytest
 ```
 
-Nothing above needs MATLAB or the network: the Tier-1 goldens are committed.
-
-### Regenerating the goldens (needs MATLAB)
-
-```bash
-make corpus               # fetch the pinned PhysioNet corpus, verify every SHA-256
-make goldens              # compat primitives, FIR taps, crash paths, filtering  (minutes)
-make goldens-deep         # every instrumented checkpoint, all leads             (hours)
-make goldens-broad        # FPT-only parity sweep across the corpus              (hours)
-make goldens-audit        # assert every declared checkpoint actually fired
-```
-
-**Tier 1 is a fast regression net, not the validation.** The real confidence
-lives in the gitignored Tier 2/3 goldens. Do not mistake a green CI badge for a
-validated port.
+Nothing above needs MATLAB or the network: the Tier-1 goldens are committed. The
+`porting/original` submodule supplies an example ECG used by the API tests.
 
 ---
 
@@ -108,10 +78,7 @@ documented in [`DESIGN.md`](DESIGN.md). The rest of the tree:
 tools/
   corpus.toml       the human-reviewed corpus SPEC (which records, and why)
   corpus.lock.toml  the machine-written evidence (resolved IDs + SHA-256s)
-  matlab/
-    checkpoints.toml   the instrumentation sites, SHA-256-pinned to the submodule
-    instrument.py      insert-only line injector
-    gen_*.m            the golden generators
+  freeze_oracle.py  freezes the Python characterization oracle (the regression net)
 porting/
   PARITY.md         the bug register (B1-B48) and deviation log
   CLINICAL.md       the clinical-validation report

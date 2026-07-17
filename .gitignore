@@ -1,8 +1,9 @@
-# Tier-2 / Tier-3 corpus and goldens: generated locally, never committed (§6.3)
+# Tier-2 / Tier-3 corpus and the gitignored oracle/deep/broad tree: generated locally,
+# never committed. `tests/goldens/full/` holds the optional @slow oracle tiers.
 /data/
 /tests/goldens/full/
 
-# Generated MATLAB build trees (pristine/, instr/, rig/)
+# Generated build trees
 /build/
 
 # Python

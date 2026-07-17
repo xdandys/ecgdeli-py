@@ -62,15 +62,9 @@ select = ["E", "F", "I", "N", "UP", "B", "SIM", "NPY", "RUF"]
 # keeps the operand order so the comparison diffs line-for-line against the source.
 "src/ecgdeli/_matlab/**" = ["N801", "N802", "N803", "N806", "SIM300"]
 
-# The golden tooling and the parity tests read MATLAB's OWN dumped variables --
-# `Dx`, `Bound_A`, `R_type`, `WB`, `H`. Renaming them to snake_case would break the
-# one property that makes a checkpoint bisect cheap: the name in the test is the
-# name in the .m file.
-"tools/matlab/tally_stage4.py" = ["N803", "N806"]
-"tools/matlab/sabotage_stage6.py" = ["N803", "N806"]
-"tools/matlab/sabotage_stage7.py" = ["N803", "N806"]
-"tools/matlab/sabotage_stage9.py" = ["N803", "N806"]
-"tools/matlab/tally_stage7.py" = ["N803", "N806"]
+# The parity tests read MATLAB's OWN dumped variables -- `Dx`, `Bound_A`, `R_type`,
+# `WB`, `H`. Renaming them to snake_case would break the one property that makes a
+# checkpoint bisect cheap: the name in the test is the name in the .m file.
 "tests/test_qrs_detection.py" = ["N803", "N806"]
 # Stage 7. Same reason -- plus N802, because `test_..._the_only_dIso_ever_observed` names the
 # MATLAB variable whose ABSENCE from all 1849 corpus checkpoints is the finding. Spelling it
@@ -95,7 +89,7 @@ ignore_missing_imports = true
 testpaths = ["tests"]
 addopts = "-m 'not slow' --strict-markers"
 markers = [
-    "slow: Tier-2/Tier-3 goldens; requires `make goldens-deep` / `make goldens-broad`",
+    "slow: Tier-2/Tier-3 tier; needs the gitignored `tests/goldens/full/` tree (skipped by default)",
     "matlab: requires a live MATLAB license",
 ]
 
