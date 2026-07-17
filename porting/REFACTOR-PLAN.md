@@ -208,9 +208,9 @@ stage ends green against the R0 oracle and is sized for one working session.
 - **Gate:** branch coverage on the surviving core ≥ the current gate (or a re-justified number);
   `test_regression` green; no test imports a deleted golden.
 - **Risk:** medium — this is the bulk of the 8,783 test LOC; may spill to a second session (that's fine).
-- **Status (2026-07-17): IN PROGRESS on branch `refactor/r3c-rehome-tests` — ~90% done; Steps 2 and 3 complete.** Gate now
-  enforces statement+branch coverage (`branch=true`, `fail_under=93`; baseline 94.47%). Reusable
-  fixtures live in **`tests/_synth.py`** (`synth_ecg`, `fpt_with_r_peaks`, `real_ecg`).
+- **Status (2026-07-17): COMPLETE on branch `refactor/r3c-rehome-tests`.** Gate now
+  enforces statement+branch coverage (`branch=true`, `fail_under=94.8`; achieved 94.90%). Reusable
+  fixtures live in **`tests/_synth.py`** (`synth_ecg`, `fpt_with_r_peaks`, `real_ecg`, `base_ecg`).
   Converted, one commit each, every one green with coverage **up** rather than merely held:
   `test_qrs_detection`, `test_annotate_ecg_multi`, `test_fpt`, `test_snippets`,
   `test_processing_helpers`, `test_check_t_wave`, `test_create_template`, `test_p_morphology`,
@@ -250,12 +250,27 @@ stage ends green against the R0 oracle and is sized for one working session.
     cannot move a fiducial point — crossings are integer indices off sign changes — and that is
     verified, not argued: all three fixtures' `isoPosition` vectors come out bit-identical to
     MATLAB's on the regenerated signal. Now **`tests/_synth.base_ecg()`**.
-  **Remaining:** `test_t_detection` (tractable now; the one real cliff is `t_detection.py:822`,
-  which the oracle path misses on all eight records and which survives only by driving per-lead
-  `T_Detection` on `incartdb__I01` — whatever replaces `test_tier1_real_leads` must keep that
-  drive and say why). Then the golden-dir removal + conftest/ruff cleanup + `fail_under` tighten
-  (this is when `tests/goldens/*` except `oracle/` is finally deleted — no test reads them now,
-  but the files are still on disk).
+  - **`test_t_detection` is rehomed and the goldens are gone.** Group C runs on `base_ecg()`
+    with inlined `uint16` FPT literals (the MATLAB raw/repaired `isoPosition`, exit T-columns
+    and exception identities inlined as expected values the port reproduces); the Tier-1 and
+    QRST tests run on `real_ecg()` oracle leads (structural well-formedness + a frozen self-pin,
+    with QRST's numeric parity delegated to `test_regression`'s `annotate(waves="all")` on the
+    same 2-lead records). **Two branches turned out to be reachable by no oracle record — not
+    one, as the plan assumed:** `t_detection.py:822` (`_cascade_negative` branch 5, only
+    `qtdb__sel104` L1 ever hit it — the plan's `incartdb__I01` attribution was wrong) **and**
+    the B15 `_b15_column` crash arm (needs fs<224 Hz; oracle floor is 250 Hz, so neither the
+    crash nor its aVL negative control can be driven). Per decision, both tests were **dropped
+    and recorded** in `tests/register.toml` `[coverage]` (`b15_fs200_crash`,
+    `t_negative_cascade_branch5`, `b23_check_t_wave_guard_noop`), guarded by
+    `test_the_oracle_invisible_branches_are_recorded`.
+  - **Step 4 done:** every `tests/goldens/*` except `oracle/` git-rm'd (~13 MB); the unused
+    `golden()` fixture (and its now-dead `Callable`/`pytest` imports) removed from `conftest`;
+    the dead `N803` ruff ignore dropped from `test_t_detection`; `fail_under` tightened 93→94.8;
+    the broken `--signal goldens/snippets/...` example reference repointed at the oracle. Final:
+    **475 passed, 2 skipped, coverage 94.90%**, ruff/mypy clean, `@slow` tests still collect and
+    skip on a clean clone. (Note: `tools/make_snippets.py` + its Makefile `snippets` target and
+    `tests/ATTRIBUTION.md` are now orphaned — `test_snippets` reads the oracle — left for a
+    separate tooling-cleanup decision.)
   Pattern & per-file log: `~/.claude/plans/continue-with-r3c-per-eager-reef.md` + memory
   `r3c-test-rehoming-approach`.
 
