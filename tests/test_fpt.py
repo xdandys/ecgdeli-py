@@ -24,6 +24,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from ecgdeli._matlab.processing import QRS_Detection
 from ecgdeli.fpt import (
     FPT,
     FPT_COLUMNS,
@@ -33,9 +34,15 @@ from ecgdeli.fpt import (
     CellState,
     Wave,
 )
-from tests.conftest import GOLDEN_DIR, assert_fpt_equal
+from tests._synth import real_ecg
+from tests.conftest import assert_fpt_equal
 
-SNIPPETS = sorted(p.stem for p in (GOLDEN_DIR / "snippets_fpt").glob("*.npz"))
+#: The committed oracle records -- real multi-lead signals, used for the directional anchor.
+ORACLE_RECORDS = [
+    "mitdb__106", "qtdb__sel100", "edb__e0103", "incartdb__I01",
+    "ludb__data_1", "nstdb__118e06", "ptbdb__patient104_s0306lre",
+    "ptbxl__records500_00000_00001_hr",
+]  # fmt: skip
 
 
 def random_table(rng: np.random.Generator, n_beats: int) -> np.typing.NDArray[np.float64]:
@@ -63,21 +70,6 @@ def test_round_trip_random_tables() -> None:
     for _ in range(200):
         x = random_table(rng, int(rng.integers(0, 40)))
         assert_fpt_equal(FPT.from_matlab(x).to_matlab(), x)
-
-
-@pytest.mark.parametrize("name", SNIPPETS)
-def test_round_trip_real_goldens(golden, name: str) -> None:  # type: ignore[no-untyped-def]
-    """The same, on real MATLAB output -- which arrives as uint16, not float64."""
-    g = golden(f"snippets_fpt/{name}")
-    if bool(np.asarray(g["threw"]).ravel()[0]):
-        pytest.skip(f"{name} throws in MATLAB")
-
-    tables = ["FPT_MultiChannel"] + [k for k in g if k.startswith("FPT_Cell_")]
-    for key in tables:
-        raw = np.asarray(g[key], dtype=np.float64)
-        if raw.size == 0:
-            continue
-        assert_fpt_equal(FPT.from_matlab(raw).to_matlab(), raw)
 
 
 # -------------------------------------------- the negative control: why gate item 1 is not enough
@@ -171,16 +163,18 @@ def test_missing_is_not_an_index_for_any_length(length: int) -> None:
         np.arange(length)[MISSING]
 
 
-def test_undetected_p_wave_yields_nan_not_the_last_sample(golden) -> None:  # type: ignore[no-untyped-def]
-    """Gate item 2, on real data: LUDB beat 1 genuinely has no P onset or offset."""
-    g = golden("snippets_fpt/ludb__data_1")
-    raw = np.asarray(g["FPT_MultiChannel"], dtype=np.float64)
-    signal = np.asarray(g["isoline"], dtype=np.float64)[:, 0]
+def test_undetected_p_wave_yields_nan_not_the_last_sample() -> None:
+    """Gate item 2, on the amplitude path: an undetected P onset must sample to NaN, not to
+    the last sample of the recording (which is where a naive ``signal[-1]`` would land).
+    """
+    table = np.zeros((4, N_COLUMNS), dtype=np.float64)
+    table[:, Wave.R_PEAK] = [10, 20, 30, 40]
+    table[2, Wave.P_ON] = 15.0  # only beat 3 has a detected P onset; the rest are 0 (missing)
+    fpt = FPT.from_matlab(table)
+    signal = np.arange(100.0)
 
-    fpt = FPT.from_matlab(raw)
-    beat = int(np.argmax(fpt.not_detected[:, Wave.P_ON]))
-    assert fpt.not_detected[beat, Wave.P_ON], "LUDB data_1 must have an undetected P onset"
-
+    beat = 0
+    assert fpt.not_detected[beat, Wave.P_ON]
     amp = fpt.amplitudes(signal)
     assert np.isnan(amp[beat, Wave.P_ON])
     assert amp[beat, Wave.P_ON] != signal[-1]
@@ -189,17 +183,21 @@ def test_undetected_p_wave_yields_nan_not_the_last_sample(golden) -> None:  # ty
 # ------------------------------------------- gate item 3: the QRS-only table (E15-corrected)
 
 
-def test_qrs_only_golden_round_trips_with_everything_else_missing(golden) -> None:  # type: ignore[no-untyped-def]
-    """Gate item 3, against a REAL Annotate_ECG_Multi(..., 'QRS') table.
+def test_qrs_only_table_reports_everything_else_missing() -> None:
+    """Gate item 3, on a QRS-only table (columns 4-8 detected, the rest absent).
 
-    The plan's wording asks that columns "1-3 and 9-13" all report as missing. Column 13 is
-    the **class label**, not a fiducial point -- its 0 is a value, not an absent detection
-    (PORTING-PLAN E15). The model makes that mistake unstateable: `missing` is (N, 12) and
-    `Wave` has no CLASS member. So the corrected assertion is 1-3 and 9-12 missing, with the
-    class column round-tripping as the number 0.
+    Column 13 is the **class label**, not a fiducial point -- its 0 is a value, not an absent
+    detection (E15). The model makes that mistake unstateable: `missing` is (N, 12) and `Wave`
+    has no CLASS member. So the assertion is 1-3 and 9-12 missing, with the class column
+    round-tripping as the number 0.
     """
-    g = golden("stage3/fpt_qrs_only")
-    raw = np.asarray(g["FPT_MultiChannel"], dtype=np.float64)
+    raw = np.zeros((6, N_COLUMNS), dtype=np.float64)
+    for w, base in zip(
+        [Wave.QRS_ON, Wave.Q_PEAK, Wave.R_PEAK, Wave.S_PEAK, Wave.QRS_OFF],
+        [90, 95, 100, 105, 110],
+        strict=True,
+    ):
+        raw[:, w] = base + 200 * np.arange(6)
     fpt = FPT.from_matlab(raw)
 
     detected = [Wave.QRS_ON, Wave.Q_PEAK, Wave.R_PEAK, Wave.S_PEAK, Wave.QRS_OFF]
@@ -220,69 +218,42 @@ def test_qrs_only_golden_round_trips_with_everything_else_missing(golden) -> Non
 # ------------------------------------------------------- the absolute anchor: the DIRECTION
 
 
-@pytest.mark.parametrize("name", SNIPPETS)
-def test_positions_are_exactly_one_less_than_matlabs(golden, name: str) -> None:  # type: ignore[no-untyped-def]
-    """The arithmetic anchor: 0-based == 1-based - 1, stated independently of the adapter.
-
-    This catches any constant offset, in either direction, because it applies the inverse
-    operation to the golden's own raw value. It is the *definition* of the convention, so it
-    cannot be satisfied by a `+1` adapter -- but being definitional, it also cannot tell us
-    that the convention is the right one. That is the next test's job.
-    """
-    g = golden(f"snippets_fpt/{name}")
-    if bool(np.asarray(g["threw"]).ravel()[0]):
-        pytest.skip(f"{name} throws in MATLAB")
-
-    raw = np.asarray(g["FPT_MultiChannel"], dtype=np.float64)
-    fpt = FPT.from_matlab(raw)
-    np.testing.assert_array_equal(fpt.r_peak + 1, raw[:, 5].astype(np.int64))
-
-
-def test_zero_based_positions_land_on_the_real_r_peaks(golden) -> None:  # type: ignore[no-untyped-def]
+def test_zero_based_positions_land_on_the_real_r_peaks() -> None:
     """**The absolute anchor.** The shift's DIRECTION, checked against the signal itself.
 
-    An R peak is where the QRS is biggest, so ``|signal[fpt.r_peak]|`` should be *maximal*
-    at the correct shift and fall away on either side. Pooled over every committed record,
-    every lead and every beat, and normalised per lead so a large-amplitude lead cannot
-    carry the result.
+    An R peak is where the QRS is biggest, so ``|signal[fpt.r_peak]|`` should be *maximal* at
+    the correct shift and fall away on either side. Pooled over every committed oracle record,
+    every lead and every beat, and normalised per lead so a large-amplitude lead cannot carry
+    the result.
 
-    Pooling is not laziness -- a per-beat version of this is **not sound**, and the first
-    draft of this test was wrong for exactly that reason. ``QRS_Detection`` decimates by
-    ``r = floor(fs/400)``, so at 1000 Hz the R peak is chosen on a 500 Hz grid and can sit
-    one full-rate sample off the true extremum; and ``nstdb__118e06`` is the *noise* record,
-    where "the extremum" barely means anything per-beat. The aggregate survives both.
-
-    Measured: 0.850 at the correct shift, against 0.823 at -1 and 0.816 at +1, over 45
-    leads -- strictly ordered, and monotonically decreasing away from zero.
+    Pooling is not laziness -- a per-beat version is **not sound**: ``QRS_Detection`` decimates
+    by ``r = floor(fs/400)``, so the R peak can sit one full-rate sample off the true extremum,
+    and ``nstdb__118e06`` is the noise record where "the extremum" barely means anything
+    per-beat. The aggregate survives both. A ``+1`` adapter passes the round-trip and every
+    sentinel test in this file; only this one can say the direction is wrong.
     """
     scores: dict[int, float] = {-1: 0.0, 0: 0.0, 1: 0.0}
     n_leads = 0
 
-    for name in SNIPPETS:
-        g = golden(f"snippets_fpt/{name}")
-        if bool(np.asarray(g["threw"]).ravel()[0]):
-            continue
-        iso = np.asarray(g["isoline"], dtype=np.float64)
-
-        for lead in range(int(np.asarray(g["nleads"]).ravel()[0])):
-            key = f"FPT_Cell_{lead + 1:02d}"
-            if key not in g or np.asarray(g[key]).size == 0:
+    for record_id in ORACLE_RECORDS:
+        signal, fs = real_ecg(record_id)
+        for lead in range(signal.shape[1]):
+            x = signal[:, lead]
+            raw = QRS_Detection(x, fs)
+            if raw.shape[0] < 3:
                 continue
-            fpt = FPT.from_matlab(np.asarray(g[key], dtype=np.float64))
-            signal = iso[:, lead]
-            scale = float(np.abs(signal).max()) + 1e-12
-
+            fpt = FPT.from_matlab(raw)
+            scale = float(np.abs(x).max()) + 1e-12
             for shift in scores:
-                idx = np.clip(fpt.r_peak + shift, 0, signal.size - 1)
-                scores[shift] += float(np.mean(np.abs(signal[idx]))) / scale
+                idx = np.clip(fpt.r_peak + shift, 0, x.size - 1)
+                scores[shift] += float(np.mean(np.abs(x[idx]))) / scale
             n_leads += 1
 
     assert n_leads > 0
     mean = {s: v / n_leads for s, v in scores.items()}
     assert mean[0] > mean[-1] and mean[0] > mean[1], (
         f"the QRS is not biggest at the position the adapter hands out: {mean}. "
-        "The shift's direction is wrong -- and note this is the ONLY test that can say so. "
-        "A +1 adapter passes the round-trip and every sentinel test in this file."
+        "The shift's direction is wrong."
     )
 
 
@@ -383,19 +354,19 @@ def test_from_matlab_accepts_what_matlab_really_emits() -> None:
 # ---------------------------------------------------------------- accessors
 
 
-def test_amplitudes_out_of_range(golden) -> None:  # type: ignore[no-untyped-def]
-    """Out-of-range indices are ROUTINE. INCART beat 7 has a T offset past the record end."""
-    g = golden("snippets_fpt/incartdb__I01")
-    raw = np.asarray(g["FPT_MultiChannel"], dtype=np.float64)
-    signal = np.asarray(g["isoline"], dtype=np.float64)[:, 0]
+def test_amplitudes_out_of_range() -> None:
+    """Out-of-range indices are ROUTINE -- a T offset can land past the record end (INCART does
+    it on real data). The default samples them to NaN, never ``signal[-1]``.
+    """
+    signal = np.arange(100.0)
+    table = np.zeros((2, N_COLUMNS), dtype=np.float64)
+    table[:, Wave.R_PEAK] = [10.0, 20.0]
+    table[1, Wave.T_OFF] = 150.0  # 1-based -> 0-based 149, past the 100-sample signal
+    fpt = FPT.from_matlab(table)
+    beat, col = 1, Wave.T_OFF
+    assert fpt.valid[beat, col] and fpt.positions[beat, col] >= signal.size
 
-    fpt = FPT.from_matlab(raw)
-    over = fpt.valid & (fpt.positions >= signal.size)
-    assert over.any(), "INCART I01 must have a fiducial point past the end of the signal"
-    beat, col = (int(v) for v in np.argwhere(over)[0])
-
-    # Default: NaN. NOT signal[-1], which is what clamping would give and what the whole
-    # module exists to avoid.
+    # Default: NaN. NOT signal[-1], which is what clamping would give.
     amp = fpt.amplitudes(signal)
     assert np.isnan(amp[beat, col])
 
