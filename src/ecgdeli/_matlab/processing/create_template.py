@@ -23,7 +23,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from ecgdeli._errors import MatlabError, MatlabIndexError, MatlabValueError
-from ecgdeli._fidelity import strict_matlab
+from ecgdeli._fidelity import fix_active
 from ecgdeli._matlab.filtering.isoline_correction import Isoline_Correction
 from ecgdeli._matlab.processing._shared import poincare_score
 from ecgdeli._matlab.processing.l_operator import l_operator
@@ -38,15 +38,6 @@ from ecgdeli.compat import (
     mround,
     mstd,
 )
-
-
-def _b22_demean_matrix() -> bool:
-    """B22: de-mean ``Template_matrix`` by its own per-column mean.
-
-    ``matlab`` (``False``) subtracts ``mean(Template)``, already driven to ~0, so the matrix is
-    never de-meaned; ``fixed`` (``True``) subtracts the per-column mean. QRS path only.
-    """
-    return not strict_matlab()
 
 
 def Create_Template(
@@ -240,9 +231,7 @@ def Create_Template(
             Template_matrix = Template_matrix[lo - 1 : int(L1) + 1 + n2, :]
             # PARITY(B22): MATLAB subtracts mean(Template) -- now ~0 -- so the matrix is NOT
             # de-meaned. `fixed` de-means it by its own (per-column) mean instead.
-            demean = (
-                mmean_rows(Template_matrix) if _b22_demean_matrix() else float(np.mean(Template))
-            )
+            demean = mmean_rows(Template_matrix) if fix_active("B22") else float(np.mean(Template))
             Template_matrix = Template_matrix - demean
             ampRpeak = float(Template[n1])  # Template(n1+1).
             posRpeak = int(n1 + 1)

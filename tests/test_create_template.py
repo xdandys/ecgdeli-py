@@ -17,6 +17,7 @@ import numpy.typing as npt
 import pytest
 
 from ecgdeli._errors import MatlabError
+from ecgdeli._fidelity import only_fix
 from ecgdeli._matlab.processing import Create_Template, QRS_Detection, T_Detection
 from ecgdeli._matlab.processing import create_template as CT  # noqa: N812
 from ecgdeli._matlab.processing._shared import poincare_score
@@ -130,12 +131,8 @@ def test_b22_fixed_arm_demeans_the_qrs_matrix() -> None:
     """
     x, fs, fpt = _ludb_lead0()
     _, _, _, matlab_m = Create_Template(x, fs, fpt, "QRS")
-    original = CT._b22_demean_matrix
-    try:
-        CT._b22_demean_matrix = lambda: True
+    with only_fix("B22"):
         _, _, _, fixed_m = Create_Template(x, fs, fpt, "QRS")
-    finally:
-        CT._b22_demean_matrix = original
     assert matlab_m.size
     assert not np.allclose(matlab_m, fixed_m, rtol=1e-9, atol=1e-12)
     np.testing.assert_allclose(fixed_m - fixed_m.mean(axis=0), fixed_m, atol=1e-9)
