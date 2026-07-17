@@ -26,11 +26,10 @@ import numpy.typing as npt
 import pytest
 
 import ecgdeli
+from ecgdeli._fidelity import only_fix
 from ecgdeli._matlab.processing import Annotate_ECG_Multi, QRS_Detection, Sync_Beats
 from ecgdeli.compat import F64
 from tests._synth import real_ecg
-
-SB = "ecgdeli._matlab.processing.sync_beats"
 
 # FPT columns are 1-based in MATLAB; 0-based here: P peak = 1, Q = 4, R peak = 5, S = 6,
 # T peak = 10.
@@ -295,8 +294,7 @@ def test_the_b30_case_built_for_the_bug_cannot_see_the_b30_fix() -> None:
     cells, fs = ALL_CASES["matched_but_rejected"]
 
     strict, _ = Sync_Beats(cells, fs)
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(f"{SB}.strict_matlab", lambda: False)
+    with only_fix("B30"):
         fixed, _ = Sync_Beats(cells, fs)
 
     assert np.array_equal(strict, fixed), (
@@ -306,9 +304,7 @@ def test_the_b30_case_built_for_the_bug_cannot_see_the_b30_fix() -> None:
     assert 5000.0 not in set(strict[:, _R_PEAK])  # the destruction is still visible
 
 
-def test_b30_repair_recovers_the_beat_the_chain_destroys(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_b30_repair_recovers_the_beat_the_chain_destroys() -> None:
     """The ``fixed`` branch (``:147-149``), on the one geometry where the repair is observable.
 
     ``fixed`` deletes only the beats that actually cleared the vote. Not an invention: the
@@ -325,9 +321,9 @@ def test_b30_repair_recovers_the_beat_the_chain_destroys(
 
     MATLAB: 4 beats. Repaired: 5, the recovered beat landing at 5100.
 
-    ``strict_matlab`` is patched **in ``sync_beats``' own namespace**, not globally: a global
-    ``fidelity("fixed")`` would also flip B6 inside ``Check_Small_RR``, and measuring one bug's
-    repair through another's is how a confounded number gets into a register.
+    Exactly B30 is flipped, via ``only_fix("B30")``: a global ``fidelity("fixed")`` would also
+    flip B6 inside ``Check_Small_RR``, and measuring one bug's repair through another's is how a
+    confounded number gets into a register.
     """
     cells, fs = ALL_CASES["b30_repair_visible"]
 
@@ -335,8 +331,8 @@ def test_b30_repair_recovers_the_beat_the_chain_destroys(
     assert strict.shape[0] == 4
     assert 5100.0 not in set(strict[:, _R_PEAK])
 
-    monkeypatch.setattr(f"{SB}.strict_matlab", lambda: False)
-    fixed, _ = Sync_Beats(cells, fs)
+    with only_fix("B30"):
+        fixed, _ = Sync_Beats(cells, fs)
 
     assert fixed.shape[0] == 5, (
         "the B30 repair no longer recovers the chained beat -- the fixed branch is dead and "

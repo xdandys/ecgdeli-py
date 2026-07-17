@@ -17,7 +17,7 @@ from collections.abc import Sequence
 import numpy as np
 from numpy.typing import ArrayLike
 
-from ecgdeli._fidelity import strict_matlab
+from ecgdeli._fidelity import fix_active
 from ecgdeli._matlab.processing.check_position_ecg_waves import Check_Position_ECG_Waves
 from ecgdeli._matlab.processing.check_small_rr import Check_Small_RR
 from ecgdeli.compat import F64, argsort_stable, mmedian, mround
@@ -144,7 +144,7 @@ def Sync_Beats(FPT_Cell: Sequence[ArrayLike], samplerate: float) -> tuple[F64, l
         # this, which says copy-paste rather than three independent slips. `fixed` deletes only
         # the beats that actually cleared the vote (the line's own comment is the spec).
         drop = pos_mat > 0
-        if not strict_matlab():
+        if fix_active("B30"):
             accepted = (comp_mat.sum(axis=1) / n_channels) >= _VOTING_THRESHOLD
             drop = drop & accepted[:, None]
         for j in range(n_channels):
