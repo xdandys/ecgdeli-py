@@ -72,6 +72,35 @@ def test_the_low_pass_actually_filters() -> None:
     assert not np.allclose(sig_lp, msig_lp), "the 15 Hz and 45 Hz filters must differ"
 
 
+def test_the_pinned_taps_are_the_two_filters_the_whole_toolbox_has() -> None:
+    """★ The highest-leverage constants in the project, and the shape of what they buy.
+
+    ``Get_P_Morphology`` hardcodes ``'SampleRate', 1000`` (B27) and ``lpfrequency`` only ever
+    takes 15 or 45. So there are **exactly two** FIR tap vectors in the entire toolbox --
+    identical for every record at every sample rate. PORTING-PLAN §9 named reproducing MATLAB's
+    equiripple design as the project's top-severity technical risk; these 925 numbers retired it,
+    because Stage 11 pins the coefficients instead of re-deriving them.
+
+    The structural facts are checked on ``matlab_taps`` itself -- the vectors in
+    ``_fir_taps.py`` that actually ship -- rather than on a banked copy of them. R3c deleted the
+    copy (``goldens/compat/designfilt_taps.npz``): it duplicated source literals, and the test
+    that read it never compared the two, so it could not have caught a drift between them
+    anyway.
+    """
+    t15, t45 = matlab_taps(15.0), matlab_taps(45.0)
+    assert t15.size == 470, "15 Hz low-pass: 470 taps"
+    assert t45.size == 455, "45 Hz low-pass: 455 taps"
+
+    for lp, taps in ((15.0, t15), (45.0, t45)):
+        assert np.isfinite(taps).all()
+        # Equiripple linear-phase FIR: the impulse response is symmetric.
+        np.testing.assert_allclose(taps, taps[::-1], rtol=0, atol=1e-12, err_msg=f"{lp} Hz")
+        # Low-pass, so DC gain is ~1 -- but only to within the 0.5 dB passband ripple the design
+        # asks for, i.e. 10**(+-0.5/20) = [0.944, 1.059]. (It measures 1.029: the ripple doing
+        # its job, not an error.)
+        assert 0.944 <= taps.sum() <= 1.060, f"{lp} Hz DC gain {taps.sum()} outside the ripple band"
+
+
 def test_fixed_designer_reproduces_the_pinned_response_at_1000hz() -> None:
     """The ``fixed``-arm designer at fs = 1000 meets the same equiripple spec as the pinned
     taps -- not the same coefficients (a different auto-estimated order), but ~0 dB in the pass

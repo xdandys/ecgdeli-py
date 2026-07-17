@@ -55,6 +55,76 @@ from .conftest import ATOL, RTOL
 #: flip a sample index.
 IIR_ATOL = 1e-10
 
+
+# ------------------------------------------------------- why this module has to exist
+
+
+def test_the_divergences_that_justify_this_module() -> None:
+    """★ Every primitive here exists because the obvious translation is **silently wrong**.
+
+    The rest of this file pins what each primitive *does*. This one pins what the naive
+    NumPy/SciPy spelling does **instead** -- the negative control, and the specification of why
+    ``compat.py`` is not gratuitous. Without it a future reader has only this module's word that
+    the standard library would not have done.
+
+    Both sides are computable in Python: MATLAB's answer is a documented constant (and is what
+    ``compat`` returns), the naive answer is whatever NumPy gives. So this needs no golden. It
+    used to be ``test_goldens.py::test_traps``, which made the same comparison against a banked
+    MATLAB ``.npz``; the ``.npz`` added nothing the constants do not, and R3a retired the
+    harness that produced it.
+
+    If one of these ever starts *agreeing*, that is not a green test -- it means the library
+    changed under us and the corresponding primitive needs a re-look.
+    """
+    # round: half away from zero, not banker's. ~60 call sites place sample windows with it, and
+    # `.5` lands on the boundary constantly -- round((Bound_A+Bound_B)/2) with bounds of opposite
+    # parity, round(median(...)) over an even count. One sample of drift per call.
+    assert compat.mround(2.5) == 3.0
+    assert np.round(2.5) == 2.0, "numpy's banker's rounding is the trap mround exists for"
+
+    # quantile: Hazen (rank = n*p + 0.5), not numpy's linear interpolation.
+    assert compat.mquantile([1, 2, 3, 4], 0.25) == 1.5
+    assert np.quantile([1.0, 2, 3, 4], 0.25) == 1.75, "numpy's linear method is the trap"
+
+    # ...and MATLAB OMITS NaN where numpy propagates it.
+    assert not np.isnan(compat.mquantile([1.0, np.nan, 3.0], 0.5))
+    assert np.isnan(np.quantile([1.0, np.nan, 3.0], 0.5)), "numpy propagates NaN"
+
+    # std/var: normalised by N-1, not N.
+    v = np.array([2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0])
+    assert compat.mstd(v) == np.std(v, ddof=1)
+    assert not np.isclose(compat.mstd(v), np.std(v)), "numpy's ddof=0 default is the trap"
+
+    # decimate at r == 1: an exact passthrough. THE LANDMINE (PORTING-PLAN §2) -- QRS_Detection
+    # computes r = floor(fs/400), so every 500 Hz record (the corpus's most common rate) hits
+    # r == 1, and scipy filters the signal before the wavelet ever sees it.
+    x = np.sin(2 * np.pi * np.arange(64) / 7)
+    np.testing.assert_array_equal(compat.mdecimate(x, 1), x)
+    assert not np.allclose(scipy.signal.decimate(x, 1), x, atol=1e-6), (
+        "scipy.signal.decimate(x, 1) is expected to CORRUPT the signal. If this ever starts "
+        "passing, scipy changed and compat.mdecimate needs a re-look."
+    )
+
+    # conv 'same': MATLAB's offset is len(h)//2, numpy's is (len(h)-1)//2. They agree on odd
+    # kernels and differ on even ones -- and P_Detection's Gaussian low-pass is even at fs=500
+    # and fs=257 (erratum E8).
+    xs = [1.0, 2, 3, 4, 5]
+    np.testing.assert_allclose(compat.mconv_same(xs, [1, 1, 1]), np.convolve(xs, [1, 1, 1], "same"))
+    assert not np.allclose(
+        compat.mconv_same(xs, [1, 1, 1, 1]), np.convolve(xs, [1, 1, 1, 1], "same")
+    ), "an even kernel must shift by one sample -- that is the fs=500 trap"
+
+    # findpeaks on a plateau: MATLAB takes the FIRST index, scipy the midpoint.
+    plateau = [0, 1, 2, 2, 2, 1, 0]
+    _pks, locs = compat.mfindpeaks(plateau)
+    np.testing.assert_array_equal(locs, [3])  # 1-based first index of the [2,2,2] run
+    scipy_1based = scipy.signal.find_peaks(np.asarray(plateau, dtype=float))[0] + 1
+    np.testing.assert_array_equal(scipy_1based, [4], "scipy reports the plateau midpoint")
+
+    # sort: MATLAB's is stable; numpy's default introsort is not (in general).
+    np.testing.assert_array_equal(compat.argsort_stable([3, 1, 2, 1]), [1, 3, 2, 0])
+
+
 # ---------------------------------------------------------------- rounding & statistics
 
 
