@@ -208,6 +208,20 @@ stage ends green against the R0 oracle and is sized for one working session.
 - **Gate:** branch coverage on the surviving core ≥ the current gate (or a re-justified number);
   `test_regression` green; no test imports a deleted golden.
 - **Risk:** medium — this is the bulk of the 8,783 test LOC; may spill to a second session (that's fine).
+- **Status (2026-07-17): IN PROGRESS on branch `refactor/r3c-rehome-tests` — ~60% done, paused
+  mid-stage.** Gate now enforces statement+branch coverage (`branch=true`, `fail_under=93`; baseline
+  94.47%). Reusable fixtures live in **`tests/_synth.py`** (`synth_ecg`, `fpt_with_r_peaks`, `real_ecg`).
+  Converted files (one commit each, each green + coverage held): `test_qrs_detection`,
+  `test_annotate_ecg_multi`, `test_fpt`, `test_snippets`, `test_processing_helpers`,
+  `test_check_t_wave`, `test_create_template`, `test_p_morphology`, `test_stage10_features`.
+  Full non-slow suite: 532 passed, coverage 94.75%.
+  **Remaining:** heavy files `test_remove_waves`, `test_sync_beats`, `test_p_detection`, and
+  `test_t_detection` (**hard** — B13/B19/B15 fixtures resist synthetic reproduction; convert
+  all-or-nothing); then `test_filtering` + `test_goldens` traps; then the golden-dir removal +
+  conftest/ruff cleanup + `fail_under` tighten (this is when `tests/goldens/*` except `oracle/` is
+  finally deleted — the converted files no longer read the goldens, but the files are still on disk).
+  Pattern & per-file log: `~/.claude/plans/continue-with-r3c-per-eager-reef.md` + memory
+  `r3c-test-rehoming-approach`.
 
 ### R4b — Permanently apply output-neutral fixes; drop their toggles
 - For bugs whose "fix" changes nothing observable, apply the clean version permanently and delete the
