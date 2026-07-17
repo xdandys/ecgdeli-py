@@ -1,22 +1,28 @@
 """Stage 7 -- ``T_Detection``.
 
-The gate has six parts, and only the first is the one the PORTING-PLAN originally asked for.
+The gate has six parts. R3c severed it from the MATLAB goldens: the corpus checkpoint sweep
+(part 1) and the `fixed`-arm counts (part 3) still read the gitignored Tier-2 ``deep`` tree and
+so skip on a clean clone; everything committed now runs on ``base_ecg()`` (the regenerated
+20 kHz base signal, part 2) or on the R0 oracle records (part 6). Three facts that no committed
+input can reach -- B15's fs<224 crash, ``_cascade_negative`` branch 5, and B23's no-op guard
+borrow -- are recorded in ``register.toml`` (see
+:func:`test_the_oracle_invisible_branches_are_recorded`) rather than left as green tests.
 
 1. **The checkpoint sweep.** All 1849 corpus lead-records x 8 checkpoints, fed MATLAB's own
    ``signal_prefiltered`` and the input FPT reconstructed from ``@exit``. Integer vectors
-   exact; floats at the project tolerance.
+   exact; floats at the project tolerance. (Tier-2, ``@slow``, skips without the ``deep`` tree.)
 2. **Group C** -- the branches no corpus record reaches. B13 and B19 run on **0 of 1849**
-   leads; both crash paths and all three degenerate-FPT doors run on none either. Every one
-   of them has a MATLAB fixture, and every fixture asserts it *took the branch it was
-   written for*.
-3. **The `fixed`-mode gate.** ``fixed`` has no goldens and never will, so it gets its own
-   test: each arm must move at least one lead, with the count pinned. B23's *obvious* fix
-   moves zero -- see :func:`test_the_check_t_wave_guard_is_a_no_op`, which is the reason
-   this test exists at all.
+   leads; both crash paths and all three degenerate-FPT doors run on none either. Each is
+   driven here on ``base_ecg()`` with a hand-tuned FPT literal, and each asserts it *took the
+   branch it was written for* plus the MATLAB result the port reproduces.
+3. **The `fixed`-mode gate.** ``fixed`` has no goldens and never will: each arm must move at
+   least one lead, with the count pinned. (Tier-2, ``@slow``.)
 4. **The blindness tests.** What the cheap gate *cannot* see (E29).
 5. **The tripwires.** Three invariants that keep `:326`/`:365`'s unguarded ``pos_neg(end)``
    dead. Break any one and dead code becomes a live IndexError.
-6. **The end-to-end path**, ``Annotate_ECG_Multi(..., 'QRST')``.
+6. **Tier 1 + the end-to-end path** -- real oracle leads at every committed rate (structural
+   well-formedness + a frozen self-pin), and ``Annotate_ECG_Multi(..., 'QRST')`` on the 2-lead
+   records where B35's Sync_Beats-twice interaction lives.
 """
 
 from __future__ import annotations
@@ -31,7 +37,7 @@ import pytest
 
 from ecgdeli._errors import MatlabIndexError, MatlabUndefinedError
 from ecgdeli._fidelity import fidelity
-from ecgdeli._matlab.processing import Annotate_ECG_Multi, t_detection
+from ecgdeli._matlab.processing import Annotate_ECG_Multi, QRS_Detection, t_detection
 from ecgdeli._matlab.processing.t_detection import (
     T_Detection,
     _delineate,
@@ -43,9 +49,9 @@ from ecgdeli._matlab.processing.t_detection import (
     _tpos,
     _wavelet,
 )
-from tests.conftest import GOLDEN_DIR, GOLDEN_FULL_DIR
+from tests._synth import base_ecg, real_ecg
+from tests.conftest import GOLDEN_FULL_DIR, register
 
-STAGE7 = GOLDEN_DIR / "stage7"
 DEEP = GOLDEN_FULL_DIR / "deep"
 DEEP_RECORDS = sorted(p.name for p in DEEP.iterdir() if p.is_dir()) if DEEP.exists() else []
 
@@ -161,21 +167,27 @@ def _exact(actual: Any, expected: Any) -> bool:
     return a.shape == b.shape and bool(np.array_equal(a, b, equal_nan=True))
 
 
-def _fix(name: str) -> dict[str, Any]:
-    """A Stage-7 fixture, with its shared base signal spliced back in (see `signal_ref`)."""
-    g = dict(np.load(STAGE7 / f"{name}.npz"))
-    if "signal_ref" in g:
-        ref = str(np.asarray(g["signal_ref"]).ravel()[0])
-        g["signal"] = np.load(STAGE7 / f"{ref}.npz")["signal"]
-    return g
+def _on_base(fpt_rows: list[list[int]]) -> tuple[np.ndarray, float, np.ndarray]:
+    """The Group-C drive: the shared 20 kHz base signal, and an FPT built here as a literal.
+
+    The Group-C branches (B13/B19, the degenerate-count and crash doors) are unreachable by any
+    corpus record; their witnesses were hand-tuned FPTs laid over one shared 1 kHz base signal.
+    That signal is :func:`tests._synth.base_ecg` -- regenerated from the committed submodule
+    example, not a golden -- and the FPT is a five-to-six-row ``N x 13`` table small enough to
+    inline. Every onset in column 4 (1-based) was *searched* for its wavelet-crossing effect;
+    the numbers are load-bearing, not illustrative.
+    """
+    sig, fs = base_ecg()
+    return sig, fs, np.asarray(fpt_rows, dtype=np.float64)
 
 
-def _sig_fs_fpt(g: dict[str, Any]) -> tuple[np.ndarray, float, np.ndarray]:
-    return (
-        np.asarray(g["signal"], dtype=np.float64).ravel(),
-        float(np.asarray(g["fs"]).ravel()[0]),
-        np.asarray(g["FPT"], dtype=np.float64),
-    )
+def _iso_pair(sig: np.ndarray, fs: float, fpt: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """``(raw, repaired)`` isoline positions -- the isoline pipeline B13/B19 live in."""
+    s_f, _s_pre, _iv = _prefilter(sig, fs, fpt)
+    Dx, _lvl = _wavelet(s_f, fs)
+    nxt = float(np.min(np.diff(fpt[:, 5])) * 1.9)
+    raw = _isoline(Dx, fpt, fs, nxt, fpt.shape[0])
+    return raw, _repair_isoline(raw)
 
 
 # ======================================================================================
@@ -264,31 +276,31 @@ def test_b19_deletes_the_head_and_shifts_the_array_into_a_crash() -> None:
     observation before the licence expired.
 
     MATLAB, on this fixture: raw ``isoPosition`` has **4** entries with a NaN head; repaired
-    has **3**; and `:308` then throws ``MATLAB:badsubscript`` reaching for the fourth.
+    has **3**; and MATLAB's ``T_Detection.m:308`` then throws ``MATLAB:badsubscript`` reaching
+    for the fourth. The onsets 1200/1203 (column 4) were tuned to force the NaN head; the raw
+    and repaired vectors below are MATLAB's, reproduced bit-for-bit by the port.
     """
-    g = _fix("synth__b19_delete_first")
-    sig, fs, fpt = _sig_fs_fpt(g)
-
-    raw = np.asarray(g["b19_first__isopos_raw__isoPosition"], dtype=np.float64).ravel()
-    rep = np.asarray(g["b19_first__isopos__isoPosition"], dtype=np.float64).ravel()
-    assert np.isnan(raw[0]), "the fixture no longer produces a NaN head -- retune it"
-    assert rep.size == raw.size - 1, "MATLAB did not delete; B19 has changed"
+    sig, fs, fpt = _on_base(
+        [[0, 0, 0, 1200, 980, 1000, 1020, 1030, 0, 0, 0, 0, 0],
+         [0, 0, 0, 1203, 3980, 4000, 4020, 4030, 0, 0, 0, 0, 0],
+         [0, 0, 0, 6970, 6980, 7000, 7020, 7030, 0, 0, 0, 0, 0],
+         [0, 0, 0, 9970, 9980, 10000, 10020, 10030, 0, 0, 0, 0, 0],
+         [0, 0, 0, 12970, 12980, 13000, 13020, 13030, 0, 0, 0, 0, 0]]
+    )  # fmt: skip
+    raw = np.array([np.nan, 6966, 9968, 12941])  # MATLAB: NaN head, 4 entries
+    rep = np.array([6966, 9968, 12941])  # MATLAB: deleted, not estimated -> 3 entries
 
     # The port must reproduce both halves: the deletion, and the crash it causes.
-    s_f, _s_pre, _iv = _prefilter(sig, fs, fpt)
-    Dx, _lvl = _wavelet(s_f, fs)
-    nxt = float(np.min(np.diff(fpt[:, 5])) * 1.9)
-    got_raw = _isoline(Dx, fpt, fs, nxt, fpt.shape[0])
+    got_raw, got_rep = _iso_pair(sig, fs, fpt)
+    assert np.isnan(got_raw[0]), "the input no longer produces a NaN head -- retune it"
     assert _exact(got_raw, raw), "the raw isoPosition diverged"
-    got_rep = _repair_isoline(got_raw)
+    assert got_rep.size == got_raw.size - 1, "the port did not delete; B19 has changed"
     assert _exact(got_rep, rep), "the port did not shrink the array the way :199 does"
 
-    assert bool(np.asarray(g["b19_first__threw"]).ravel()[0]), "MATLAB did not throw"
-    want_line = int(np.asarray(g["b19_first__stack_line_pristine"]).ravel()[0])
-    assert want_line == 308, f"the golden says the throw moved to :{want_line}; re-read the source"
+    # MATLAB threw MATLAB:badsubscript at T_Detection.m:308; the port reproduces the crash.
     with pytest.raises(MatlabIndexError) as exc:
         T_Detection(sig, fs, fpt)
-    assert exc.value.identifier == str(np.asarray(g["b19_first__identifier"]).ravel()[0])
+    assert exc.value.identifier == "MATLAB:badsubscript"
 
 
 def test_b19_interpolation_arm_and_the_only_dIso_ever_observed() -> None:
@@ -300,28 +312,35 @@ def test_b19_interpolation_arm_and_the_only_dIso_ever_observed() -> None:
 
     Getting here is harder than door 1, and the reason is worth keeping: a mid-array NaN
     needs ``find(zerocrossings)`` to be empty, which needs **no stale tail** from the previous
-    beat -- so **B13 actively hides B19**. The fixture was searched for, not guessed.
+    beat -- so **B13 actively hides B19**. The onsets 4050/4054 (column 4) were searched for,
+    not guessed. ``dIso`` -- the variable assigned only inside this repair arm -- is observed
+    here and on **0 of 1849** corpus leads: this is the only witness of B19's arithmetic that
+    will ever exist (MATLAB expires 2026-08-03). MATLAB measured ``dIso = 107``.
     """
-    g = _fix("synth__b19_interpolate")
-    sig, fs, fpt = _sig_fs_fpt(g)
+    sig, fs, fpt = _on_base(
+        [[0, 0, 0, 970, 980, 1000, 1020, 1030, 0, 0, 0, 0, 0],
+         [0, 0, 0, 3970, 3980, 4000, 4020, 4030, 0, 0, 0, 0, 0],
+         [0, 0, 0, 4050, 6980, 7000, 7020, 7030, 0, 0, 0, 0, 0],
+         [0, 0, 0, 4054, 9980, 10000, 10020, 10030, 0, 0, 0, 0, 0],
+         [0, 0, 0, 12970, 12980, 13000, 13020, 13030, 0, 0, 0, 0, 0],
+         [0, 0, 0, 15970, 15980, 16000, 16020, 16030, 0, 0, 0, 0, 0]]
+    )  # fmt: skip
+    raw = np.array([3938, 4045, np.nan, 12941, 15967])  # MATLAB: NaN mid-array, not the head
+    rep = np.array([3938, 4045, 4152, 12941, 15967])  # MATLAB: interpolated (4152), size kept
 
-    assert "b19_mid__isopos__dIso" in g, (
-        "dIso is absent -- the repair loop did not run and the fixture proves nothing"
-    )
-    raw = np.asarray(g["b19_mid__isopos_raw__isoPosition"], dtype=np.float64).ravel()
-    rep = np.asarray(g["b19_mid__isopos__isoPosition"], dtype=np.float64).ravel()
-    assert np.isnan(raw).any() and not np.isnan(raw[0]), "the NaN must be mid-array, not the head"
-    assert rep.size == raw.size, "door 2 must not delete -- that is door 1"
-
-    s_f, _s_pre, _iv = _prefilter(sig, fs, fpt)
-    Dx, _lvl = _wavelet(s_f, fs)
-    nxt = float(np.min(np.diff(fpt[:, 5])) * 1.9)
-    got_raw = _isoline(Dx, fpt, fs, nxt, fpt.shape[0])
+    got_raw, got_rep = _iso_pair(sig, fs, fpt)
+    assert np.isnan(got_raw).any() and not np.isnan(got_raw[0]), "the NaN must be mid-array"
+    assert got_rep.size == got_raw.size, "door 2 must not delete -- that is door 1"
     assert _exact(got_raw, raw)
-    assert _exact(_repair_isoline(got_raw), rep), "the :201-202 interpolation diverged"
+    assert _exact(got_rep, rep), "the :201-202 interpolation diverged"
 
     out = T_Detection(sig, fs, fpt)
-    assert _exact(out[:, 8:12], np.asarray(g["b19_mid__FPT"], dtype=np.float64)[:, 8:12])
+    want = np.array(
+        [[1373, 1716, 1839, 1906], [4302, 4574, 4697, 4764], [7799, 8567, 8691, 8758],
+         [10075, 10119, 10175, 10227], [13341, 13652, 13777, 13846],
+         [16247, 16463, 16587, 16661]]
+    )  # fmt: skip
+    assert _exact(out[:, 8:12], want)
 
 
 def test_b13_stale_tail_corrupts_the_isoline() -> None:
@@ -335,23 +354,26 @@ def test_b13_stale_tail_corrupts_the_isoline() -> None:
     It fires on **0 of 1849** corpus lead-records, and not by luck: `:67` low-passes at 20 Hz
     (capping crossing density at ~40/s) while ``Check_Small_RR`` floors RR at 250 ms, so over
     26,725 corpus beats the closest approach is **-54 samples**. The door is FPT column 4,
-    which nothing upstream polices.
+    which nothing upstream polices. Onsets 3500/3516 (column 4) put beat 4's window at
+    ``[3500, 3516]``; MATLAB's ``isoPosition(3)`` lands on **3517**, one past it.
     """
-    g = _fix("synth__b13_stale_tail")
-    sig, fs, fpt = _sig_fs_fpt(g)
-    want = np.asarray(g["b13__isopos_raw__isoPosition"], dtype=np.float64).ravel()
+    sig, fs, fpt = _on_base(
+        [[0, 0, 0, 970, 980, 1000, 1020, 1030, 0, 0, 0, 0, 0],
+         [0, 0, 0, 1000, 3980, 4000, 4020, 4030, 0, 0, 0, 0, 0],
+         [0, 0, 0, 3500, 6980, 7000, 7020, 7030, 0, 0, 0, 0, 0],
+         [0, 0, 0, 3516, 9980, 10000, 10020, 10030, 0, 0, 0, 0, 0],
+         [0, 0, 0, 12970, 12980, 13000, 13020, 13030, 0, 0, 0, 0, 0]]
+    )  # fmt: skip
+    want = np.array([990, 3327, 3517, 12941])  # MATLAB: isoPosition(3)=3517 is past its window
 
-    s_f, _s_pre, _iv = _prefilter(sig, fs, fpt)
-    Dx, _lvl = _wavelet(s_f, fs)
-    nxt = float(np.min(np.diff(fpt[:, 5])) * 1.9)
-    got = _isoline(Dx, fpt, fs, nxt, fpt.shape[0])
+    got, _rep = _iso_pair(sig, fs, fpt)
     assert _exact(got, want), "the stale tail did not reproduce"
 
-    # The fixture must still be reaching the bug, not merely passing.
+    # The input must still be reaching the bug, not merely passing.
     win_lo, win_hi = fpt[2, 3], fpt[3, 3]
     assert not (win_lo <= want[2] <= win_hi), (
         f"isoPosition(3)={want[2]} is inside its own window [{win_lo},{win_hi}] -- "
-        "the stale tail no longer wins and this fixture has stopped testing B13"
+        "the stale tail no longer wins and this input has stopped testing B13"
     )
 
 
@@ -361,48 +383,67 @@ def test_b13_second_face_equal_onsets_throw_undefined() -> None:
     ``zerocrossings`` is then never assigned at all, and `:178`'s ``find`` hits an undefined
     variable. Same defect as the stale tail -- the variable is loop-carried -- but on the
     first isoline iteration there is nothing to inherit, so instead of corrupting the answer
-    it throws. Unregistered before Stage 7.
+    it throws. Unregistered before Stage 7. Rows 1 and 2 share QRS onset 1970 (column 4);
+    MATLAB throws ``MATLAB:UndefinedFunction`` at ``T_Detection.m:178``.
     """
-    g = _fix("crash__equal_onsets")
-    sig, fs, fpt = _sig_fs_fpt(g)
-    assert bool(np.asarray(g["equal_onsets__threw"]).ravel()[0])
-    assert str(np.asarray(g["equal_onsets__identifier"]).ravel()[0]) == "MATLAB:UndefinedFunction"
-    assert int(np.asarray(g["equal_onsets__stack_line_pristine"]).ravel()[0]) == 178
-
+    sig, fs, fpt = _on_base(
+        [[0, 0, 0, 1970, 1980, 2000, 2020, 2030, 0, 0, 0, 0, 0],
+         [0, 0, 0, 1970, 3980, 4000, 4020, 4030, 0, 0, 0, 0, 0],
+         [0, 0, 0, 5970, 5980, 6000, 6020, 6030, 0, 0, 0, 0, 0],
+         [0, 0, 0, 7970, 7980, 8000, 8020, 8030, 0, 0, 0, 0, 0]]
+    )  # fmt: skip
     with pytest.raises(MatlabUndefinedError) as exc:
         T_Detection(sig, fs, fpt)
     assert exc.value.identifier == "MATLAB:UndefinedFunction"
 
 
-@pytest.mark.parametrize(
-    ("name", "probe", "line"),
-    [
-        ("crash__half_second_window", "half_second_window", 151),
-        ("crash__one_beat", "one_beat", 212),
-        ("synth__nbeats2", "run", 212),
+# MATLAB's throw line (``T_Detection.m``) and the QRS-onset column-4 row that reaches it.
+_CRASH_ROWS: dict[str, list[list[int]]] = {
+    # `:151` -- QRS onset 100, inside the first 0.5 s after a pause.
+    "half_second_window": [
+        [0, 0, 0, 970, 980, 1000, 1020, 1030, 0, 0, 0, 0, 0],
+        [0, 0, 0, 100, 4980, 5000, 5020, 5030, 0, 0, 0, 0, 0],
+        [0, 0, 0, 6970, 6980, 7000, 7020, 7030, 0, 0, 0, 0, 0],
+        [0, 0, 0, 8970, 8980, 9000, 9020, 9030, 0, 0, 0, 0, 0],
+        [0, 0, 0, 10970, 10980, 11000, 11020, 11030, 0, 0, 0, 0, 0],
     ],
-)
-def test_the_unregistered_crash_paths(name: str, probe: str, line: int) -> None:
+    "one_beat": [[0, 0, 0, 4970, 4980, 5000, 5020, 5030, 0, 0, 0, 0, 0]],  # `:212`
+    "nbeats2": [  # `:212`
+        [0, 0, 0, 970, 980, 1000, 1020, 1030, 0, 0, 0, 0, 0],
+        [0, 0, 0, 1970, 1980, 2000, 2020, 2030, 0, 0, 0, 0, 0],
+    ],
+}
+
+
+@pytest.mark.parametrize("probe", list(_CRASH_ROWS))
+def test_the_unregistered_crash_paths(probe: str) -> None:
     """Three throws that were not in the register until Stage 7 went looking.
 
-    * `:151` -- the guard asks "is there a full **second** before this beat?" and its fallback
+    * ``:151`` -- the guard asks "is there a full **second** before this beat?" and its fallback
       then takes **half** a second without re-asking. A QRS onset inside the first 0.5 s after
       a pause indexes ``Dx`` from a non-positive row.
-    * `:212` -- ``diff`` of a scalar is **0x0**, so ``X = [RR(1:end-1), RR(2:end)]`` comes out
+    * ``:212`` -- ``diff`` of a scalar is **0x0**, so ``X = [RR(1:end-1), RR(2:end)]`` comes out
       ``1x0``: it has no column 1, and ``X(index,1)`` throws. A single-beat FPT (and a
       two-beat one) dies here. Nothing upstream pre-empts it, unlike B41.
 
-    Each is reachable through ``Annotate_ECG_Multi(..., 'T')`` with a caller-supplied FPT.
+    Each is reachable through ``Annotate_ECG_Multi(..., 'T')`` with a caller-supplied FPT; MATLAB
+    throws ``MATLAB:badsubscript`` and the port reproduces it.
     """
-    g = _fix(name)
-    sig, fs, fpt = _sig_fs_fpt(g)
-    assert bool(np.asarray(g[f"{probe}__threw"]).ravel()[0]), "MATLAB did not throw"
-    got_line = int(np.asarray(g[f"{probe}__stack_line_pristine"]).ravel()[0])
-    assert got_line == line, f"the golden says the throw moved to :{got_line}"
-
+    sig, fs, fpt = _on_base(_CRASH_ROWS[probe])
     with pytest.raises(MatlabIndexError) as exc:
         T_Detection(sig, fs, fpt)
-    assert exc.value.identifier == str(np.asarray(g[f"{probe}__identifier"]).ravel()[0])
+    assert exc.value.identifier == "MATLAB:badsubscript"
+
+
+# The exit T-columns (9-12) and T_type MATLAB produced per beat count, reproduced by the port.
+_DEGENERATE: dict[int, tuple[list[list[int]], bool]] = {
+    # n -> (exit columns 9-12, T_type is NaN)
+    3: ([[1119, 1208, 1347, 1401], [2066, 2102, 2255, 2306], [3049, 3067, 3293, 3343]], True),
+    4: ([[1119, 1208, 1347, 1401], [2066, 2102, 2255, 2306], [3049, 3067, 3293, 3343],
+         [4071, 4112, 4257, 4391]], True),
+    5: ([[1280, 1529, 1621, 1696], [2162, 2294, 2419, 2483], [3236, 3441, 3564, 3631],
+         [4047, 4063, 4133, 4197], [5044, 5057, 5265, 5329]], False),
+}  # fmt: skip
 
 
 @pytest.mark.parametrize("n", [3, 4, 5])
@@ -414,45 +455,53 @@ def test_degenerate_beat_counts(n: int) -> None:
     that survives, which is what makes this a real boundary rather than an assertion about
     small numbers.
     """
-    g = _fix(f"synth__nbeats{n}")
-    sig, fs, fpt = _sig_fs_fpt(g)
+    rows = [
+        [0, 0, 0, 970 + k * 1000, 980 + k * 1000, 1000 + k * 1000,
+         1020 + k * 1000, 1030 + k * 1000, 0, 0, 0, 0, 0]
+        for k in range(n)
+    ]  # fmt: skip
+    sig, fs, fpt = _on_base(rows)
     out = T_Detection(sig, fs, fpt)
-    assert _exact(out[:, 8:12], np.asarray(g["run__FPT"], dtype=np.float64)[:, 8:12])
+    want_cols, tt_is_nan = _DEGENERATE[n]
+    assert _exact(out[:, 8:12], np.array(want_cols))
 
-    want_tt = np.asarray(g["run__ttype__T_type"]).ravel()[0]
-    if n < 5:
-        assert np.isnan(want_tt), f"MATLAB no longer produces NaN at n={n}"
+    _s_f, _s_pre, _iv = _prefilter(sig, fs, fpt)
+    Dx, lvl = _wavelet(_s_f, fs)
+    TPOS, _RR, nxt = _tpos(Dx, lvl, fpt, fs, _s_f.size, n)
+    got_tt = _t_type(Dx, _s_f, fpt, TPOS, lvl, fs, nxt, n)
+    if tt_is_nan:
+        assert np.isnan(got_tt), f"the port no longer produces NaN T_type at n={n}"
     else:
-        assert not np.isnan(want_tt), "n=5 should survive the trim"
+        assert not np.isnan(got_tt), "n=5 should survive the trim"
 
 
-@pytest.mark.parametrize(("lead", "throws"), [("I", True), ("aVL", False)])
-def test_b15_is_not_simply_a_low_samplerate_crash(lead: str, throws: bool) -> None:
-    """PARITY(B15), and the register is **wrong** about it.
+@pytest.mark.parametrize(
+    "key", ["b15_fs200_crash", "t_negative_cascade_branch5", "b23_check_t_wave_guard_noop"]
+)
+def test_the_oracle_invisible_branches_are_recorded(key: str) -> None:
+    """Three T_Detection facts that no committed test can execute -- recorded, not evaporated.
 
-    "Crashes for fs < 224 Hz" is an over-claim. `:478`'s hardcoded ``Dx(...,5)`` sits behind a
-    short-circuit chain -- ``length(loco_on_lvl) > 1 && signal(TPEAK) < iso && ...`` -- so the
-    out-of-bounds column is only ever *read* when some beat has more than one WT on-peak and a
-    T peak below the isoline.
+    Their MATLAB witnesses lived in ``goldens/stage7`` and were deleted in R3c; each needs an
+    input the surviving R0 oracle cannot supply, so the finding is preserved in
+    ``register.toml`` rather than left as a green test that would silently stop covering it:
 
-    Measured at fs = 200 on the bundled record: **9 of 12 leads throw; aVL, V2 and V3 do
-    not.** A 12-second slice of lead I does not throw either. So a port that raises
-    unconditionally below 224 Hz is wrong, and only the negative control can catch that --
-    which is why ``aVL`` is a parameter here and not a footnote.
+    * ``b15_fs200_crash`` -- B15's hardcoded ``Dx(...,5)`` (``T_Detection.m:478``,
+      ``_b15_column`` here) is out of bounds only when the wavelet level drops below 5, i.e. at
+      ``fs < 224``. The oracle's lowest rate is 250 Hz, so neither the crash (bundled record
+      lead I at fs=200) nor its negative control (lead aVL, which does **not** throw -- proving
+      the port is not an unconditional sub-224 raise) can be driven. The register's
+      "crashes for fs < 224" is itself an over-claim: 9 of 12 leads throw, aVL/V2/V3 do not.
+    * ``t_negative_cascade_branch5`` -- ``_cascade_negative``'s branch 5 (the "dead,
+      symmetrically" ``pos_pos[-1]`` return) is reached by **0 of 8** oracle records; only
+      ``qtdb__sel104`` lead 01 (a non-oracle record) ever did.
+    * ``b23_check_t_wave_guard_noop`` -- borrowing ``Check_T_Wave``'s ``isempty(MP_plus)`` guard
+      as the B23 fix is a no-op: on all 178 NaN leads ``MP`` is 0x2, so the guard's own
+      ``median(MP(:,1))`` fallback is NaN again (a 4th unreachable block). The real door is the
+      ``length(Ind_QRS_normal) < 2`` test *before* the ``:220`` trim -- what ``fixed`` repairs.
     """
-    g = _fix(f"crash__b15_fs200_{lead}")
-    sig, fs, fpt = _sig_fs_fpt(g)
-    assert fs == 200
-    assert bool(np.asarray(g["b15__threw"]).ravel()[0]) is throws
-
-    if throws:
-        assert int(np.asarray(g["b15__stack_line_pristine"]).ravel()[0]) == 478
-        with pytest.raises(MatlabIndexError) as exc:
-            T_Detection(sig, fs, fpt)
-        assert exc.value.identifier == "MATLAB:badsubscript"
-    else:
-        out = T_Detection(sig, fs, fpt)  # must NOT raise
-        assert _exact(out[:, 8:12], np.asarray(g["b15__FPT"], dtype=np.float64)[:, 8:12])
+    assert register()["coverage"].get(key) == "uncovered-but-documented", (
+        f"register.toml no longer records {key!r} -- the finding lost its only home"
+    )
 
 
 def test_the_stage7_fixtures_are_the_only_thing_that_reaches_these_branches() -> None:
@@ -490,38 +539,15 @@ def test_the_stage7_fixtures_are_the_only_thing_that_reaches_these_branches() ->
 # ======================================================================================
 
 
-def test_the_check_t_wave_guard_is_a_no_op() -> None:
-    """The fix that looks right, passes review, and changes nothing.
-
-    ``Check_T_Wave.m:143`` has the ``isempty(MP_plus) || isempty(MP_minus)`` guard that
-    ``T_Detection`` conspicuously lacks, so borrowing it is the obvious repair for B23 -- and
-    it was the plan of record until it was measured.
-
-    On all 178 NaN leads ``MP`` is **0x2**. The guard's own fallback is ``median(MP(:,1))`` on
-    an empty column, which is NaN *again*. It is a fourth unreachable block, next to B14, B24
-    and B2. MATLAB says so, in ``stage7/semantics__b23_guard_is_a_noop``.
-
-    The real door is `:217`, in T_Detection itself: it tests ``length(Ind_QRS_normal) < 2``
-    **before** the `:220` trim that empties it. 178/178 of the NaN leads go through the trim;
-    0/178 through the guard. That is what `fixed` repairs.
-    """
-    g = np.load(STAGE7 / "semantics__b23_guard_is_a_noop.npz")
-    assert bool(np.asarray(g["is_empty"]).ravel()[0]), "MP_plus should be empty"
-    assert np.isnan(np.asarray(g["fallback"]).ravel()[0]), (
-        "median(MP(:,1)) on an empty MP is no longer NaN -- the borrow might work after all"
-    )
-    assert np.isnan(np.asarray(g["T_type_via_guard"]).ravel()[0]), (
-        "Check_T_Wave's guard rescues T_type -- if this fails, reopen the B23 fix decision"
-    )
-
-
 @pytest.mark.slow
 @pytest.mark.skipif(not DEEP_RECORDS, reason="run `make goldens-deep`")
 def test_each_fixed_arm_moves_at_least_one_lead() -> None:
     """`fixed` mode has no goldens and never can -- so pin what each arm actually *does*.
 
     The counts are the point. A `fixed` arm that changes nothing is not a fix, it is a
-    comment (:func:`test_the_check_t_wave_guard_is_a_no_op` is the cautionary tale).
+    comment -- the cautionary tale is B23's ``Check_T_Wave`` guard borrow, a no-op recorded in
+    ``register.toml`` (``b23_check_t_wave_guard_noop``, see
+    :func:`test_the_oracle_invisible_branches_are_recorded`).
     """
     moved = dict.fromkeys(("B9", "B11", "B15", "B23"), 0)
     n = 0
@@ -638,76 +664,122 @@ def test_dx_is_nan_free() -> None:
     """
     from ecgdeli._matlab.processing.t_detection import _wavelet as w
 
-    g = _fix("synth__nbeats5")
-    sig, fs, fpt = _sig_fs_fpt(g)
+    sig, fs, fpt = _on_base(
+        [[0, 0, 0, 970 + k * 1000, 980 + k * 1000, 1000 + k * 1000,
+          1020 + k * 1000, 1030 + k * 1000, 0, 0, 0, 0, 0]
+         for k in range(5)]
+    )  # fmt: skip
     s_f, _s, _i = _prefilter(sig, fs, fpt)
     Dx, _lvl = w(s_f, fs)
     assert np.isfinite(Dx).all()
 
 
 # ======================================================================================
-# 6. Tier 1 -- the committed regression net, and the end-to-end path.
+# 6. Tier 1 -- real oracle leads (structural + self-pin), and the end-to-end path.
 # ======================================================================================
 
 
-T1 = sorted(p.stem for p in STAGE7.glob("t1__*.npz")) if STAGE7.exists() else []
+# Real oracle leads spanning the committed rates. T_Detection needs an input FPT; the pipeline
+# builds it with QRS_Detection, so drive it the same way (self-detected FPT).
+_TIER1_RECORDS = ["qtdb__sel100", "incartdb__I01", "mitdb__106", "ludb__data_1"]  # 250/257/360/500
 
 
-@pytest.mark.skipif(not T1, reason="run `make goldens`")
-@pytest.mark.parametrize("name", T1)
-def test_tier1_real_leads(name: str) -> None:
-    """Real leads at 250 / 257 / 360 Hz, committed, running in CI on every push."""
-    g = _fix(name)
-    sig, fs, fpt = _sig_fs_fpt(g)
-    out = T_Detection(sig, fs, fpt)
-    want = np.asarray(g["run__FPT"], dtype=np.float64)
-    assert _exact(out[:, 8:12], want[:, 8:12]), f"{name} @ {fs} Hz"
+def _qrst_fpt(x: np.ndarray, fs: float) -> np.ndarray:
+    """The per-lead QRS FPT the T detector consumes, exactly as ``annotate`` builds it."""
+    return QRS_Detection(x, fs)
 
 
-@pytest.mark.skipif(not T1, reason="run `make goldens`")
-def test_t_detection_writes_only_columns_9_to_12(golden: Any) -> None:
-    """The invariant the whole Tier-2 gate rests on.
+@pytest.mark.parametrize("record", _TIER1_RECORDS)
+def test_tier1_real_leads_are_well_formed(record: str) -> None:
+    """Real leads at 250 / 257 / 360 / 500 Hz, committed, running in CI on every push.
 
-    ``_inputs`` reconstructs MATLAB's input FPT from the ``@exit`` checkpoint by zeroing
-    columns 9-12. That is only exact if ``T_Detection`` touches nothing else and never changes
-    the row count. If this fails, the 1849-lead sweep is measuring the wrong thing.
+    Off the frozen-vector net (that is ``test_regression``'s job) and onto a structural
+    contract: on every lead with enough beats, ``T_Detection`` fills the four T columns (9-12)
+    inside the signal and leaves the eight QRS columns untouched. It exercises the wavelet, the
+    polarity vote, the peak refinement and the delineation transitively, across all the
+    committed rates. (This no longer reaches ``_cascade_negative`` branch 5 -- recorded as
+    ``t_negative_cascade_branch5`` in ``register.toml``; no oracle lead does.)
     """
-    del golden
-    g = _fix(T1[0])
-    sig, fs, fpt = _sig_fs_fpt(g)
-    out = T_Detection(sig, fs, fpt)
+    sig, fs = real_ecg(record)
+    checked = 0
+    for lead in range(sig.shape[1]):
+        x = sig[:, lead]
+        fpt = _qrst_fpt(x, fs)
+        if fpt.shape[0] < 3:
+            continue
+        out = T_Detection(x, fs, fpt)
+        assert out.shape == fpt.shape, f"{record} lead {lead}: row count changed"
+        tcols = out[:, 8:12]
+        assert np.count_nonzero(tcols) > 0, f"{record} lead {lead}: no T columns filled"
+        # Non-negative and finite; the final beat's T offset may extrapolate a little past the
+        # record end (T_Detection does not clip, unlike Check_T_Wave), so allow ~1 s of overrun
+        # -- enough to tolerate the edge, tight enough to catch a sign flip or gross overflow.
+        assert np.all(np.isfinite(tcols)), f"{record} lead {lead}: non-finite T position"
+        assert np.all(tcols >= 0) and np.all(tcols <= x.size + fs), "T positions out of range"
+        np.testing.assert_array_equal(out[:, :8], fpt[:, :8], err_msg="QRS columns moved")
+        checked += 1
+    assert checked > 0, f"{record}: no lead had enough beats to test"
+
+
+def test_tier1_matches_its_frozen_output_on_one_lead() -> None:
+    """The regression pin. Captured from the current validated core on LUDB data_1 lead 1; the
+    frozen-vector guard on the committed T-detection path now that MATLAB is gone.
+    """
+    sig, fs = real_ecg("ludb__data_1")
+    x = sig[:, 0]
+    out = T_Detection(x, fs, _qrst_fpt(x, fs))
+    want = np.array(
+        [[110, 180, 264, 298], [734, 773, 842, 878], [1415, 1456, 1523, 1559],
+         [2072, 2112, 2179, 2213], [2715, 2754, 2822, 2858], [3387, 3427, 3494, 3528],
+         [4041, 4080, 4148, 4183]]
+    )  # fmt: skip
+    np.testing.assert_array_equal(out[:, 8:12].astype(int), want)
+
+
+def test_t_detection_writes_only_columns_9_to_12() -> None:
+    """The invariant the whole Tier-2 sweep rests on.
+
+    The 1849-lead sweep reconstructs MATLAB's input FPT from the ``@exit`` checkpoint by zeroing
+    columns 9-12 (:func:`_inputs`). That is only exact if ``T_Detection`` touches nothing else
+    and never changes the row count. If this fails, the sweep is measuring the wrong thing.
+    """
+    sig, fs = real_ecg("ludb__data_1")
+    x = sig[:, 0]
+    fpt = _qrst_fpt(x, fs)
+    out = T_Detection(x, fs, fpt)
     assert out.shape == fpt.shape
     untouched = [0, 1, 2, 3, 4, 5, 6, 7, 12]
     np.testing.assert_array_equal(out[:, untouched], fpt[:, untouched])
 
 
-QRST = sorted(p.stem for p in STAGE7.glob("qrst__*.npz")) if STAGE7.exists() else []
+@pytest.mark.parametrize("record", ["edb__e0103", "mitdb__106"])  # 2-lead, 250 / 360 Hz
+def test_annotate_ecg_multi_qrst_end_to_end(record: str) -> None:
+    """``Annotate_ECG_Multi(..., 'QRST')`` -- both outputs, on 2-lead records that disagree.
 
+    E24: a clean 12-lead record cannot see B35 (every lead sees every beat, so the fabricated
+    cross-channel median row never fires). The 2-lead records are where leads genuinely
+    disagree -- and on this path ``Sync_Beats`` runs **twice**, before and after
+    ``T_Detection``, so a fabricated row is fed to the T detector on one lead and not another.
 
-@pytest.mark.skipif(not QRST, reason="run `make goldens`")
-@pytest.mark.parametrize("name", QRST)
-def test_annotate_ecg_multi_qrst_end_to_end(name: str) -> None:
-    """``Annotate_ECG_Multi(..., 'QRST')`` -- **both** outputs, on four records.
-
-    Four, not one, and the reason is E24: Stage 5's gate named the single 12-lead record that
-    *cannot* see B35, because on a clean 12-lead every lead sees every beat and the fabricated
-    cross-channel median row never fires. The 2-lead records at 250 and 360 Hz are where the
-    leads genuinely disagree -- and on this path ``Sync_Beats`` runs **twice**, before and
-    after ``T_Detection``, so a fabricated row is fed to the T detector on one lead and not
-    another. That interaction exists nowhere else and is gated nowhere else.
+    The *numeric* parity of this path is gated by ``test_regression`` (``characterize`` runs
+    ``annotate(waves="all")``, a superset of ``"QRST"``, per-lead + consensus, both modes, on
+    these same committed records) and cross-checked against MATLAB in
+    ``test_regression::test_r0b_matlab_ground_truth``. Here we keep the E24 structural
+    contract and one frozen self-pin on ``edb__e0103``.
     """
-    g = _fix(name)
-    sig = np.asarray(g["signal"], dtype=np.float64)
-    fs = float(np.asarray(g["fs"]).ravel()[0])
-    assert not bool(np.asarray(g["threw"]).ravel()[0]), "MATLAB threw; the fixture is stale"
-
+    sig, fs = real_ecg(record)
     mc, cell = Annotate_ECG_Multi(sig, fs, "QRST")
 
-    want_mc = np.asarray(g["FPT_MultiChannel"], dtype=np.float64)
-    assert _exact(mc, want_mc), f"{name}: FPT_MultiChannel diverged"
+    assert len(cell) == sig.shape[1]
+    assert mc.shape[1] == 13
+    for k, lead_fpt in enumerate(cell):
+        assert lead_fpt.shape[1] == 13, f"{record}: lead {k} FPT is not N x 13"
+    assert np.count_nonzero(mc[:, 8:12]) > 0, f"{record}: consensus T columns empty"
 
-    nleads = int(np.asarray(g["nleads"]).ravel()[0])
-    assert len(cell) == nleads
-    for k in range(nleads):
-        want = np.asarray(g[f"FPT_Cell_{k + 1:02d}"], dtype=np.float64)
-        assert _exact(cell[k], want), f"{name}: FPT_Cell[{k + 1}] diverged"
+    if record == "edb__e0103":
+        want = np.array(
+            [[81, 93, 116, 133], [300, 311, 334, 357], [529, 538, 568, 596], [780, 789, 819, 835],
+             [1034, 1043, 1068, 1097], [1282, 1292, 1322, 1339], [1530, 1541, 1565, 1581],
+             [1787, 1795, 1824, 1842], [2048, 2058, 2082, 2099], [2295, 2305, 2329, 2351]]
+        )  # fmt: skip
+        np.testing.assert_array_equal(mc[:, 8:12].astype(int), want)

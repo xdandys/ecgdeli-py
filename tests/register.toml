@@ -83,6 +83,29 @@ stale_rms_base = "uncovered-but-documented"
 # test_remove_waves.py::test_remove_qrs_single_arithmetic_is_recorded_as_uncovered).
 remove_qrs_single_arithmetic = "uncovered-but-documented"
 
+# Three T_Detection facts whose MATLAB witnesses lived in goldens/stage7, deleted in R3c. Each
+# needs an input the R0 oracle cannot supply, so it survives as a recorded fact rather than a
+# green test (guarded by test_t_detection.py::test_the_oracle_invisible_branches_are_recorded):
+#
+#   * B15's hardcoded Dx(...,5) (T_Detection.m:478, _b15_column) is out of bounds only when the
+#     wavelet level drops below 5 -- i.e. fs < 224. The oracle's lowest rate is 250 Hz, so
+#     neither the crash (bundled record lead I at fs=200) nor its negative control (lead aVL,
+#     which does NOT throw) can be driven. "Crashes for fs<224" is itself an over-claim: 9 of 12
+#     leads throw at fs=200; aVL/V2/V3 do not.
+b15_fs200_crash = "uncovered-but-documented"
+
+#   * _cascade_negative's branch 5 (the "dead, symmetrically" pos_pos[-1] return, t_detection.py
+#     ~:822) is reached by 0 of 8 oracle records; only qtdb__sel104 lead 01 (a non-oracle
+#     record) ever did.
+t_negative_cascade_branch5 = "uncovered-but-documented"
+
+#   * Borrowing Check_T_Wave's isempty(MP_plus) guard as the B23 fix is a no-op: on all 178 NaN
+#     leads MP is 0x2, so the guard's own median(MP(:,1)) fallback is NaN again (a 4th
+#     unreachable block). The real door is the length(Ind_QRS_normal)<2 test BEFORE the :220
+#     trim -- what `fixed` repairs. The T_type=NaN boundary itself stays covered by
+#     test_degenerate_beat_counts.
+b23_check_t_wave_guard_noop = "uncovered-but-documented"
+
 [gate_c]
 # Counts the Gate-C negative-control tests reference. Full matrices: ARCHIVE/PARITY-stages.md.
 # Each was measured against a corpus/harness that R3a retired; they survive here as recorded
