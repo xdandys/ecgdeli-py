@@ -10,9 +10,25 @@ table), never a frozen numeric table; bit-exact fidelity is guarded end-to-end b
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 
 from ecgdeli.compat import F64
+
+_ORACLE = Path(__file__).parent / "goldens" / "oracle"
+
+
+def real_ecg(record_id: str = "ludb__data_1") -> tuple[F64, float]:
+    """A committed real multi-lead ECG and its sample rate, from the surviving R0 oracle.
+
+    The oracle records (``tests/goldens/oracle/``) embed their input signal, so a test that
+    needs genuine P/QRS/T morphology -- not just the synthetic QRS spikes of :func:`synth_ecg`
+    -- can borrow one without any MATLAB golden. ``ludb__data_1`` is a clean 12-lead LUDB
+    record at 500 Hz; pass another id for a different lead count or rate.
+    """
+    with np.load(_ORACLE / record_id / "matlab.npz", allow_pickle=False) as z:
+        return np.asarray(z["signal"], dtype=np.float64), float(z["fs"])
 
 
 def synth_ecg(
