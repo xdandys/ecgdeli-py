@@ -280,6 +280,17 @@ stage ends green against the R0 oracle and is sized for one working session.
   bit-identical.
 - **Gate:** `test_regression` bit-identical; fidelity call-sites reduced. **Risk:** medium (prove-inert
   discipline, per-bug).
+- **Status (2026-07-17): ABSORBED BY R4a — no code change.** The as-built R4a went past its own bullet
+  and already collapsed the entire inert/output-neutral set (B13, B18, B19, B20, B44) to the single
+  `"matlab"` path in `a225937`, deleting their fixed arms and fixed-arm tests. Every surviving toggle is
+  output-affecting (R4c's target) or a no-toggle replicated bug, so R4b's literal target set was empty.
+  R4b reduces to bookkeeping, done in one output-neutral commit: (1) reconcile stale statuses in
+  `tests/register.toml [bugs]` + `porting/PARITY.md` — B13/B18/B19/B20/B44 `fixed`→`replicated` (arms
+  gone), B16 `dead`→`fixed` (the R4a gate found it clinical-reachable and it keeps a col-6/7 fixed arm),
+  and B38 `fixed`/`output-affecting`→`replicated` (never had a switch — `matlab_rows` is written
+  unconditionally, and its only presentation is the oracle-invisible `Remove_QRS_single`); (2) the one
+  true residue — B17's constant-`False` `_b17_continue_matches_entry` vestige — is folded into R4c's
+  named-toggle sweep (Commit 5). No `src/` logic changed; `test_regression` bit-identical both modes.
 
 ### R4c — Shrink the fidelity surface to the numbers that move
 - Collapse the per-defect named-toggle scaffolding in `t_detection.py` (`_b9_use_selection`, `_b11_off`,
