@@ -13,14 +13,12 @@ from __future__ import annotations
 
 import os
 import tomllib
-from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import numpy.typing as npt
-import pytest
 
 from ecgdeli.fpt import FPT_COLUMNS
 
@@ -53,35 +51,6 @@ def register() -> dict[str, Any]:
 def _load(path: Path) -> dict[str, npt.NDArray[Any]]:
     with np.load(path, allow_pickle=False) as npz:
         return {k: npz[k] for k in npz.files}
-
-
-@pytest.fixture(scope="session")
-def golden() -> Callable[[str], dict[str, npt.NDArray[Any]]]:
-    """Load a golden by name, e.g. ``golden("filtering/isoline_1000hz")``.
-
-    A missing **Tier-1** golden is a hard failure: it is committed, so its
-    absence means the repo is broken. A missing **Tier-2/3** golden only skips,
-    because those are generated on demand by ``make goldens-deep`` /
-    ``make goldens-broad`` and are not expected to exist on a fresh clone.
-    """
-
-    def _golden(name: str) -> dict[str, npt.NDArray[Any]]:
-        tier1 = GOLDEN_DIR / f"{name}.npz"
-        if tier1.exists():
-            return _load(tier1)
-
-        full = GOLDEN_FULL_DIR / f"{name}.npz"
-        if full.exists():
-            return _load(full)
-
-        if name.startswith(("deep/", "broad/")):
-            pytest.skip(f"Tier-2/3 golden {name!r} not generated; run `make goldens-deep`")
-        raise FileNotFoundError(
-            f"Tier-1 golden {name!r} is missing from {tier1}. "
-            "It is committed -- regenerate it with `make goldens`."
-        )
-
-    return _golden
 
 
 def assert_close(actual: npt.ArrayLike, expected: npt.ArrayLike, *, what: str = "signal") -> None:

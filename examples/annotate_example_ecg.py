@@ -22,9 +22,9 @@ rhythm lead. The MATLAB original instead plots lead index 2 (lead III) while nam
     # reproduce Annotate_ExampleECG.m's figure exactly (lead III, B28)
     uv run --extra examples python examples/annotate_example_ecg.py --lead 2 --out figures/
 
-    # a different, cardiologist-delineated record from the test corpus
+    # a different, cardiologist-delineated record from the committed oracle corpus
     uv run --extra examples python examples/annotate_example_ecg.py \\
-        --signal tests/goldens/snippets/ludb__data_1.npz --out figures/
+        --signal tests/goldens/oracle/ludb__data_1/matlab.npz --out figures/
 """
 
 from __future__ import annotations

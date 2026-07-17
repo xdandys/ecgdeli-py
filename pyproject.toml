@@ -66,10 +66,12 @@ select = ["E", "F", "I", "N", "UP", "B", "SIM", "NPY", "RUF"]
 # `WB`, `H`. Renaming them to snake_case would break the one property that makes a
 # checkpoint bisect cheap: the name in the test is the name in the .m file.
 "tests/test_qrs_detection.py" = ["N803", "N806"]
-# Stage 7. Same reason -- plus N802, because `test_..._the_only_dIso_ever_observed` names the
-# MATLAB variable whose ABSENCE from all 1849 corpus checkpoints is the finding. Spelling it
-# `d_iso` would cut the one link between the test and the thing it is about.
-"tests/test_t_detection.py" = ["N802", "N803", "N806"]
+# Stage 7. N806 for the MATLAB-cased locals the stage functions return (`Dx`, `TPOS`, `T_type`,
+# `TPEAK`, ...); N802 because `test_..._the_only_dIso_ever_observed` names the MATLAB variable
+# whose ABSENCE from all 1849 corpus checkpoints is the finding -- spelling it `d_iso` would cut
+# the one link between the test and the thing it is about. (N803 dropped in R3c: the rehomed
+# tests no longer take MATLAB-cased arguments.)
+"tests/test_t_detection.py" = ["N802", "N806"]
 
 # ---------------------------------------------------------------- mypy
 [tool.mypy]
@@ -99,13 +101,14 @@ markers = [
 # the config used to enforce. CI runs `pytest --cov=ecgdeli --cov-branch`, and
 # `fail_under` turns a regression below the floor into a red build.
 #
-# The floor is a justified value just under the R3c baseline (combined
-# statement+branch coverage was 94.47% when the MATLAB-golden tests were rehomed
-# onto self-generated vectors); the small margin absorbs the combined-metric
-# granularity without letting a genuinely dropped branch pass unnoticed.
+# The floor is a justified value just under the achieved combined statement+branch
+# coverage (94.90% once R3c finished rehoming every MATLAB-golden test onto
+# self-generated / oracle vectors and dropped the two oracle-invisible T_Detection
+# arms into register.toml). The ~0.1 margin absorbs the combined-metric granularity
+# without letting a genuinely dropped branch pass unnoticed.
 [tool.coverage.run]
 source = ["ecgdeli"]
 branch = true
 
 [tool.coverage.report]
-fail_under = 93
+fail_under = 94.8
