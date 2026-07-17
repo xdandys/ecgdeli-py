@@ -20,7 +20,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from ecgdeli._errors import MatlabUndefinedError
-from ecgdeli._fidelity import strict_matlab
+from ecgdeli._fidelity import fix_active
 from ecgdeli._matlab.filtering.ecg_high_low_filter import ECG_High_Low_Filter
 from ecgdeli._matlab.processing._shared import select_qrs_peaks
 from ecgdeli._matlab.processing.sync_r_peaks import Sync_R_Peaks
@@ -170,7 +170,7 @@ def QRS_Detection(signal: ArrayLike, samplerate: float, *varargin: str) -> F64:
         # `fixed` sets n2 = 0, routing a short signal into the whole-signal branch that
         # already exists three lines away -- the author's own `if ~n2` handling of "shorter
         # than one block"; the bug is that `< 0` does not reach it.
-        if not strict_matlab() and n2 < 0:
+        if fix_active("B7") and n2 < 0:
             n2 = 0
 
         for i in range(1, n2 + 2):
@@ -298,7 +298,7 @@ def QRS_Detection(signal: ArrayLike, samplerate: float, *varargin: str) -> F64:
     # head trim drops k beats, beat i is delineated inside beat (i+k)'s window. `fixed` builds
     # it after the trims, the only alignment where QRS_region and RPOS_vector match.
     QRS_region: F64 | None = None
-    if strict_matlab():
+    if not fix_active("B4"):
         QRS_region = np.column_stack([R_Synced - WB, R_Synced + WB])
 
     # The head trim: drop leading beats whose window starts before sample 1.
@@ -311,17 +311,17 @@ def QRS_Detection(signal: ArrayLike, samplerate: float, *varargin: str) -> F64:
     # violating TAIL where `R_Synced(1:ind)` was meant. Repairing only (a) would be worse, so
     # `fixed` repairs both -- which also retires B33's QRS_Detection instance for free.
     if R_Synced.size:
-        overruns = (R_Synced[0] if strict_matlab() else R_Synced[-1]) + WB > n
+        overruns = (R_Synced[0] if not fix_active("B5") else R_Synced[-1]) + WB > n
         if overruns:
             ind = np.flatnonzero(R_Synced + WB <= n)
             if not ind.size:
                 R_Synced = R_Synced[:0]
-            elif strict_matlab():
+            elif not fix_active("B5"):
                 R_Synced = R_Synced[ind[-1] :]
             else:
                 R_Synced = R_Synced[: ind[-1] + 1]
 
-    if not strict_matlab():
+    if fix_active("B4"):
         QRS_region = np.column_stack([R_Synced - WB, R_Synced + WB])
     assert QRS_region is not None
 
@@ -335,7 +335,7 @@ def QRS_Detection(signal: ArrayLike, samplerate: float, *varargin: str) -> F64:
 
     # PARITY(B26): 25 ms here, 20 ms in Check_R_Peaks_Multi, and both comments say 20 ms.
     # The sibling file is the specification of what was meant, so `fixed` uses 20.
-    donoff = int(mround((25e-3 if strict_matlab() else 20e-3) * samplerate))
+    donoff = int(mround((20e-3 if fix_active("B26") else 25e-3) * samplerate))
 
     if not flag_posR:
         QRSon, QPOS, RPOS, SPOS, QRSoff = select_qrs_peaks(sig, R_Synced, QRS_region, WB, donoff)
