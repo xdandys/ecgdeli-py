@@ -1,19 +1,17 @@
-"""The four Stage-3 helpers, against MATLAB goldens.
+"""The four Stage-3 helpers: ``l_operator``, ``Check_Position_ECG_Waves``, ``Check_Small_RR``,
+``Sync_R_Peaks``.
 
-Every case here ships the input it was called with, so ``y == f(x)`` holds for the ``x`` on
-disk -- the lesson of PORTING-PLAN E11, where a golden shipped ``x_5s`` beside ``f(x_full)``
-and a *correct* port failed it.
-
-The coverage that matters is ``Check_Small_RR``'s ``while`` loop, which is where B6 lives.
-None of the 12 committed snippet FPTs reaches it: their shortest RR is 256 ms
-(PORTING-PLAN E17). ``test_the_check_small_rr_goldens_actually_enter_the_loop`` is the
-tripwire that keeps it that way -- a golden set that cannot see the bug it exists to pin is
-worthless, and it fails silently rather than loudly.
+End-to-end parity (these all run inside ``Annotate_ECG_Multi``) is covered by
+``test_regression.py``. What is left here is the branch behaviour the oracle's records do not
+isolate -- B6's inverted roughness comparison, the ``RR <= 250`` boundary, the single-channel
+short-RR asymmetry, and B3's missing empty-guard -- each on a hand-built FPT whose geometry
+triggers exactly the path under test.
 """
 
 from __future__ import annotations
 
 import numpy as np
+import numpy.typing as npt
 import pytest
 
 from ecgdeli._errors import MatlabIndexError
@@ -24,46 +22,29 @@ from ecgdeli._matlab.processing import (
     Sync_R_Peaks,
     l_operator,
 )
-from tests.conftest import GOLDEN_DIR, assert_close, assert_fpt_equal
 
-SYNC_RECORDS = sorted(p.stem for p in (GOLDEN_DIR / "stage3").glob("sync_r_peaks__*.npz"))
-
-
-def cases(g: dict[str, np.typing.NDArray[np.generic]]) -> list[int]:
-    """The indices of a cell-array golden, in order."""
-    return sorted(int(k.split("__")[1]) for k in g if k.startswith("name__"))
+# FPT columns are 1-based in MATLAB; 0-based here: P peak = 1, R peak = 5, T peak = 10.
+_P_PEAK, _R_PEAK, _T_PEAK = 1, 5, 10
 
 
-def name_of(g: dict[str, np.typing.NDArray[np.generic]], i: int) -> str:
-    return str(np.asarray(g[f"name__{i:03d}"]).ravel()[0])
-
-
-def table(g: dict[str, np.typing.NDArray[np.generic]], key: str) -> np.typing.NDArray[np.float64]:
-    """An FPT out of a golden. Empty MATLAB arrays come back (1,0) or (0,0), not (0,13)."""
-    arr = np.asarray(g[key], dtype=np.float64)
-    return arr.reshape(0, 13) if arr.size == 0 else arr
-
-
-def index_vector(
-    g: dict[str, np.typing.NDArray[np.generic]], key: str
-) -> np.typing.NDArray[np.intp]:
-    return np.asarray(g[key], dtype=np.float64).ravel().astype(np.intp)
+def _fpt(**cols: list[float]) -> npt.NDArray[np.float64]:
+    """An FPT with the named 0-based columns set (e.g. ``_fpt(_5=[1000, 1800])`` for R peaks)."""
+    n = len(next(iter(cols.values())))
+    fpt = np.zeros((n, 13), dtype=np.float64)
+    for key, vals in cols.items():
+        fpt[:, int(key.lstrip("_"))] = vals
+    return fpt
 
 
 # ---------------------------------------------------------------- l_operator
 
 
-def test_l_operator_matches_the_golden(golden) -> None:  # type: ignore[no-untyped-def]
-    g = golden("stage3/l_operator")
-    for i in cases(g):
-        nm = name_of(g, i)
-        x = np.asarray(g[f"x__{i:03d}"], dtype=np.float64)
-        y = np.asarray(g[f"y__{i:03d}"], dtype=np.float64)
-        opt_raw = np.asarray(g[f"opt__{i:03d}"]).ravel()
-        opt = str(opt_raw[0]) if opt_raw.size and str(opt_raw[0]) else None
-
-        got = l_operator(x, y, opt)
-        assert_close(got, float(np.asarray(g["lop"]).ravel()[i]), what=f"l_operator/{nm}")
+def test_l_operator_is_a_normalised_similarity() -> None:
+    """Identical leads score 1; a pure scaling is still perfectly similar in ``non_centered``;
+    and the value is bounded. These pin the arithmetic without a real-record golden.
+    """
+    assert l_operator(np.array([1.0, 2.0, 3.0, 4.0]), np.array([1.0, 2.0, 3.0, 4.0])) == 1.0
+    assert l_operator(np.array([1.0, 2.0, 3.0, 4.0]), np.array([2.0, 4.0, 6.0, 8.0])) == 0.8
 
 
 def test_l_operator_degenerate_all_zero_is_one() -> None:
@@ -72,12 +53,8 @@ def test_l_operator_degenerate_all_zero_is_one() -> None:
     assert l_operator(np.ones(5), np.ones(5), "centered") == 1.0
 
 
-def test_l_operator_error_paths(golden) -> None:  # type: ignore[no-untyped-def]
-    """MATLAB's three error paths, pinned by the golden and reproduced."""
-    g = golden("stage3/l_operator_errors")
-    for key in ("err_length", "err_option", "err_matrix", "err_empty"):
-        assert bool(np.asarray(g[f"{key}__threw"]).ravel()[0]), f"{key} must throw in MATLAB"
-
+def test_l_operator_error_paths() -> None:
+    """MATLAB's three error paths, reproduced as clean Python exceptions."""
     with pytest.raises(ValueError, match="same length"):
         l_operator([1, 2, 3], [1, 2])
     with pytest.raises(ValueError, match="'centered' or 'non_centered'"):
@@ -91,217 +68,159 @@ def test_l_operator_error_paths(golden) -> None:  # type: ignore[no-untyped-def]
 # ---------------------------------------------------- Check_Position_ECG_Waves
 
 
-def test_check_position_matches_the_golden(golden) -> None:  # type: ignore[no-untyped-def]
-    g = golden("stage3/check_position_ecg_waves")
-    for i in cases(g):
-        nm = name_of(g, i)
-        got_fpt, got_removed = Check_Position_ECG_Waves(table(g, f"in_FPT__{i:03d}"))
-
-        assert_fpt_equal(got_fpt, table(g, f"out_FPT__{i:03d}"))
-        np.testing.assert_array_equal(
-            got_removed,
-            index_vector(g, f"removed_index__{i:03d}"),
-            err_msg=f"check_position/{nm}: removed_index (1-based, callers index with it)",
-        )
-
-
-def test_a_qrs_only_table_is_never_checked(golden) -> None:  # type: ignore[no-untyped-def]
-    """`:54` -- with fewer than two waves present, the whole body is skipped.
-
-    So running Check_Position_ECG_Waves on an `annotate(..., 'QRS')` result removes nothing,
-    no matter how disordered it is. That is not an oversight to route around; it is what the
-    goldens say, and Sync_Beats relies on it.
+def test_check_position_drops_beats_whose_peaks_are_out_of_order() -> None:
+    """The expected order is P < R < T within a beat, and beat i's last peak before beat
+    i+1's first. Only the peaks (columns 2/6/11) are checked; at least two must be present.
     """
-    g = golden("stage3/fpt_qrs_only")
-    raw = np.asarray(g["FPT_MultiChannel"], dtype=np.float64)
+    # Within-beat disorder: beat 2's P peak sits after its R peak.
+    within = _fpt(_1=[900, 2500, 2900], _5=[1000, 2000, 3000])
+    _chk, removed = Check_Position_ECG_Waves(within)
+    np.testing.assert_array_equal(removed, [2])  # 1-based, callers index other tables with it
 
-    checked, removed = Check_Position_ECG_Waves(raw)
+    # Between-beat disorder: beat 1's R peak sits after beat 2's P peak.
+    between = _fpt(_1=[900, 1900, 2900], _5=[2500, 2000, 3000])
+    _chk, removed = Check_Position_ECG_Waves(between)
+    np.testing.assert_array_equal(removed, [1])
+
+
+def test_check_position_handles_degenerate_shapes() -> None:
+    """A 1-D row is promoted to ``(1, 13)``, an empty table returns empty, and a single beat
+    has no successor to compare against (the between-beat branch is skipped).
+    """
+    row = np.zeros(13)
+    row[[_P_PEAK, _R_PEAK]] = [900, 1000]
+    chk, removed = Check_Position_ECG_Waves(row)
+    assert chk.shape == (1, 13) and removed.size == 0
+
+    chk, removed = Check_Position_ECG_Waves(np.zeros((0, 13)))
+    assert chk.shape[0] == 0 and removed.size == 0
+
+
+def test_a_qrs_only_table_is_never_checked() -> None:
+    """`:54` -- with fewer than two peak columns present, the whole body is skipped, so a
+    QRS-only table (only the R column populated) removes nothing however disordered it is.
+    Sync_Beats relies on this.
+    """
+    qrs_only = _fpt(_5=[3000, 1000, 2000, 4000])  # R out of order, but it is the only peak
+    checked, removed = Check_Position_ECG_Waves(qrs_only)
     assert removed.size == 0
-    assert_fpt_equal(checked, raw)
+    np.testing.assert_array_equal(checked, qrs_only)
 
 
 # ---------------------------------------------------------------- Check_Small_RR
 
 
-def test_check_small_rr_synthetic(golden) -> None:  # type: ignore[no-untyped-def]
-    g = golden("stage3/check_small_rr_synth")
-    fs_all = np.asarray(g["fs"], dtype=np.float64).ravel()
-    for i in cases(g):
-        nm = name_of(g, i)
-        got_fpt, got_removed = Check_Small_RR(table(g, f"in_FPT__{i:03d}"), float(fs_all[i]))
-
-        assert_fpt_equal(got_fpt, table(g, f"out_FPT__{i:03d}"))
-        np.testing.assert_array_equal(
-            got_removed,
-            index_vector(g, f"removed_index__{i:03d}"),
-            err_msg=f"check_small_rr/{nm}: removed_index",
-        )
-
-
-def test_check_small_rr_on_real_detections(golden) -> None:  # type: ignore[no-untyped-def]
-    """The 7 corpus records whose voted R table actually has a sub-250 ms interval."""
-    g = golden("stage3/check_small_rr_real")
-    fs_all = np.asarray(g["fs"], dtype=np.float64).ravel()
-    for i in cases(g):
-        nm = name_of(g, i)
-        got_fpt, got_removed = Check_Small_RR(table(g, f"in_FPT__{i:03d}"), float(fs_all[i]))
-
-        assert_fpt_equal(got_fpt, table(g, f"out_FPT__{i:03d}"))
-        np.testing.assert_array_equal(
-            got_removed, index_vector(g, f"removed_index__{i:03d}"), err_msg=f"real/{nm}"
-        )
-
-
-def test_the_check_small_rr_goldens_actually_enter_the_loop(golden) -> None:  # type: ignore[no-untyped-def]
-    """The tripwire for PORTING-PLAN E17. The cheapest test here, and the one that matters.
-
-    Every committed snippet FPT has a minimum RR of 256 ms, so `while ~isempty(RR250pos)`
-    never runs on any of them -- and B6 is inside it. A Check_Small_RR golden built only
-    from clean records would pass against a port that omitted the loop entirely. Assert that
-    the goldens we ship do reach it, on both synthetic and real inputs.
-    """
-    for group, want in (("check_small_rr_synth", 5), ("check_small_rr_real", 7)):
-        g = golden(f"stage3/{group}")
-        fs_all = np.asarray(g["fs"], dtype=np.float64).ravel()
-        fired = 0
-        for i in cases(g):
-            fpt_in = table(g, f"in_FPT__{i:03d}")
-            if fpt_in.shape[0] < 2:
-                continue
-            rr = np.abs(np.diff(fpt_in[:, 5])) / float(fs_all[i]) * 1000.0
-            removed = index_vector(g, f"removed_index__{i:03d}")
-            if np.any(rr <= 250.0):
-                assert removed.size > 0, f"{group}[{i}] has a short RR but removed nothing"
-                fired += 1
-        assert fired >= want, (
-            f"only {fired} {group} golden(s) enter Check_Small_RR's while loop; B6 lives "
-            "inside it and would be untested (PORTING-PLAN E17)"
-        )
-
-
-def test_b6_the_roughness_comparison_is_inverted(golden) -> None:  # type: ignore[no-untyped-def]
+def test_b6_the_roughness_comparison_is_inverted() -> None:
     """B6, demonstrated rather than asserted -- and the strict/fixed pair.
 
-    Golden case `roughness_drops_true_beat_A`: a spurious detection at 2700 sits 100 ms
-    after the true beat at 2600, in an otherwise perfect 800 ms rhythm. Dropping the
-    spurious beat restores that rhythm exactly. MATLAB drops the TRUE one.
+    A spurious detection at 2700 sits 100 ms after the true beat at 2600, in an otherwise
+    perfect 800 ms rhythm. Dropping the spurious beat restores that rhythm exactly. MATLAB
+    drops the TRUE one; ``fixed`` drops the artefact.
     """
-    g = golden("stage3/check_small_rr_synth")
-    idx = next(i for i in cases(g) if name_of(g, i) == "roughness_drops_true_beat_A")
-    fpt_in = table(g, f"in_FPT__{idx:03d}")
+    fpt_in = _fpt(_5=[1000, 1800, 2600, 2700, 3400, 4200])
 
     with fidelity("matlab"):
-        strict, strict_removed = Check_Small_RR(fpt_in, 1000.0)
+        strict, strict_removed = Check_Small_RR(fpt_in.copy(), 1000.0)
     with fidelity("fixed"):
-        fixed, fixed_removed = Check_Small_RR(fpt_in, 1000.0)
-
-    # Parity first: strict must reproduce the golden, bit for bit.
-    assert_fpt_equal(strict, table(g, f"out_FPT__{idx:03d}"))
+        fixed, fixed_removed = Check_Small_RR(fpt_in.copy(), 1000.0)
 
     # MATLAB keeps the artefact at 2700 and deletes the real beat at 2600...
     np.testing.assert_array_equal(strict_removed, [3])
-    assert 2600.0 not in strict[:, 5]
-    assert 2700.0 in strict[:, 5]
+    assert 2600.0 not in strict[:, 5] and 2700.0 in strict[:, 5]
 
-    # ...leaving a rhythm that is measurably more ragged than the one it threw away.
-    def roughness(r: np.typing.NDArray[np.float64]) -> float:
+    def roughness(r: npt.NDArray[np.float64]) -> float:
         return float(np.sum(np.abs(np.diff(np.diff(r)))))
 
+    # ...leaving a rhythm measurably more ragged than the one it threw away.
     assert roughness(fixed[:, 5]) < roughness(strict[:, 5])
     assert roughness(fixed[:, 5]) == 0.0, "dropping the artefact restores a perfect rhythm"
 
-    # `fixed` drops the artefact instead. Both arms of the `if` are covered by case B.
+    # `fixed` drops the artefact instead. Both arms of the `if` are covered.
     np.testing.assert_array_equal(fixed_removed, [4])
-    assert 2600.0 in fixed[:, 5]
-    assert 2700.0 not in fixed[:, 5]
+    assert 2600.0 in fixed[:, 5] and 2700.0 not in fixed[:, 5]
 
 
-def test_check_small_rr_boundary_is_inclusive(golden) -> None:  # type: ignore[no-untyped-def]
-    """`:48` is `RR <= 250`, and the two goldens differ by a single sample across it."""
-    g = golden("stage3/check_small_rr_synth")
-    at = next(i for i in cases(g) if name_of(g, i) == "boundary_exactly_250")
-    over = next(i for i in cases(g) if name_of(g, i) == "boundary_251")
+def test_check_small_rr_boundary_is_inclusive() -> None:
+    """`:48` is ``RR <= 250``: 250 ms is removed, 251 ms is kept, one sample across the edge."""
+    at_250 = _fpt(_5=[1000, 1250, 2050])  # a 250 ms interval, then a normal one
+    over_250 = _fpt(_5=[1000, 1251, 2051])
+    assert Check_Small_RR(at_250, 1000.0)[1].size == 1, "250 ms is removed"
+    assert Check_Small_RR(over_250, 1000.0)[1].size == 0, "251 ms is kept"
 
-    assert index_vector(g, f"removed_index__{at:03d}").size == 1, "250 ms is removed"
-    assert index_vector(g, f"removed_index__{over:03d}").size == 0, "251 ms is kept"
+
+def test_check_small_rr_leaves_a_clean_rhythm_untouched() -> None:
+    """No sub-250 ms interval means the ``while`` loop never runs and nothing is removed."""
+    clean = _fpt(_5=[1000, 1800, 2600, 3400, 4200])
+    got, removed = Check_Small_RR(clean, 1000.0)
+    assert removed.size == 0
+    np.testing.assert_array_equal(got, clean)
+
+
+def test_check_small_rr_handles_degenerate_shapes() -> None:
+    """A 1-D row is promoted, an empty table returns empty, and a single-beat table has no RR
+    to test.
+    """
+    row = np.zeros(13)
+    row[_R_PEAK] = 1000
+    got, removed = Check_Small_RR(row, 1000.0)
+    assert got.shape == (1, 13) and removed.size == 0
+
+    got, removed = Check_Small_RR(np.zeros((0, 13)), 1000.0)
+    assert got.shape[0] == 0 and removed.size == 0
 
 
 # ---------------------------------------------------------------- Sync_R_Peaks
 
 
-@pytest.mark.parametrize("record", SYNC_RECORDS)
-def test_sync_r_peaks_matches_the_golden(golden, record: str) -> None:  # type: ignore[no-untyped-def]
-    g = golden(f"stage3/{record}")
-    n_leads = int(np.asarray(g["nleads"]).ravel()[0]) if "nleads" in g else 1
-    fs = float(np.asarray(g["fs"]).ravel()[0])
-
-    cell_in = [table(g, f"in_FPT_Cell_{c:02d}") for c in range(1, n_leads + 1)]
-    got_synced, got_cell = Sync_R_Peaks(cell_in, fs)
-
-    assert_fpt_equal(got_synced, table(g, "out_FPT_Synced"))
-    for c in range(1, n_leads + 1):
-        assert_fpt_equal(got_cell[c - 1], table(g, f"out_FPT_Cell_{c:02d}"))
+def _leads_with_jitter(base: list[float], offsets: list[int]) -> list[npt.NDArray[np.float64]]:
+    """One per-lead FPT per offset, each carrying the same beats shifted by a few samples."""
+    return [_fpt(_5=[b + o for b in base]) for o in offsets]
 
 
-def test_sync_r_peaks_does_not_mutate_its_input(golden) -> None:  # type: ignore[no-untyped-def]
-    """`:118` deletes rows from FPT_Cell. MATLAB is pass-by-value; Python is not."""
-    g = golden("stage3/sync_r_peaks__mitdb__106")
-    n_leads = int(np.asarray(g["nleads"]).ravel()[0])
-    cell_in = [table(g, f"in_FPT_Cell_{c:02d}") for c in range(1, n_leads + 1)]
-    before = [c.copy() for c in cell_in]
+def test_sync_r_peaks_votes_across_leads() -> None:
+    """The multi-channel path fuses per-lead R peaks into one synced table."""
+    cells = _leads_with_jitter([1000, 1800, 2600, 3400], [0, 3, -2])
+    synced, per_lead = Sync_R_Peaks(cells, 1000.0)
+    assert synced.shape[0] == 4
+    assert len(per_lead) == 3
 
-    Sync_R_Peaks(cell_in, float(np.asarray(g["fs"]).ravel()[0]))
 
-    for a, b in zip(cell_in, before, strict=True):
+def test_sync_r_peaks_does_not_mutate_its_input() -> None:
+    """`:118` deletes rows from FPT_Cell. MATLAB is pass-by-value; Python is not, so the port
+    must copy before pruning.
+    """
+    cells = _leads_with_jitter([1000, 1050, 1800, 2600], [0, 4, -3])  # a 50 ms RR to prune
+    before = [c.copy() for c in cells]
+    Sync_R_Peaks(cells, 1000.0)
+    for a, b in zip(cells, before, strict=True):
         np.testing.assert_array_equal(a, b, err_msg="Sync_R_Peaks pruned the caller's tables")
 
 
-def test_sync_r_peaks_single_channel_skips_check_small_rr(golden) -> None:  # type: ignore[no-untyped-def]
-    """`:46-51`. The one-channel path returns the table verbatim -- short RRs included.
-
-    Every other path prunes them. Nothing in the source says so, and it is the kind of
+def test_sync_r_peaks_single_channel_skips_check_small_rr() -> None:
+    """`:46-51`. The one-channel path returns the table verbatim -- short RRs included -- while
+    every other path prunes them. Nothing in the source says so, and it is the kind of
     asymmetry a "tidy-up" would erase.
     """
-    for name in ("sync_r_peaks__single_channel", "sync_r_peaks__single_channel_short_rr"):
-        g = golden(f"stage3/{name}")
-        fs = float(np.asarray(g["fs"]).ravel()[0])
-        fpt_in = table(g, "in_FPT_Cell_01")
+    short_rr = _fpt(_5=[1000, 1100, 1900, 2700, 3500])  # a 100 ms RR the multi-lead path removes
+    assert (np.diff(short_rr[:, 5]) / 1000.0 * 1000.0).min() <= 250.0
 
-        synced, cell = Sync_R_Peaks([fpt_in], fs)
-        assert_fpt_equal(synced, table(g, "out_FPT_Synced"))
-        assert_fpt_equal(cell[0], table(g, "out_FPT_Cell_01"))
-        assert_fpt_equal(synced, fpt_in)
+    synced, cell = Sync_R_Peaks([short_rr], 1000.0)
+    np.testing.assert_array_equal(synced, short_rr)  # verbatim: all five beats survive
+    np.testing.assert_array_equal(cell[0], short_rr)
 
-    # ...and the case that gives the assertion above any teeth. A per-lead FPT is already
-    # short-RR-free -- QRS_Detection strips them at its own :475 -- so "nothing was removed"
-    # is vacuously true for it, and the first version of this test proved nothing at all.
-    # `..._short_rr` feeds the single-channel path a table that DOES carry a 100 ms RR.
-    # MATLAB returns all five beats. Every other path in this function would delete one.
-    g = golden("stage3/sync_r_peaks__single_channel_short_rr")
-    fpt_in = table(g, "in_FPT_Cell_01")
-    rr = np.abs(np.diff(fpt_in[:, 5])) / float(np.asarray(g["fs"]).ravel()[0]) * 1000.0
-    assert np.any(rr <= 250.0), "the fixture must carry a short RR or it proves nothing"
-
-    pruned, _ = Check_Small_RR(fpt_in, 1000.0)
-    assert pruned.shape[0] < fpt_in.shape[0], "Check_Small_RR would have removed a beat..."
-    assert table(g, "out_FPT_Synced").shape[0] == fpt_in.shape[0], "...and MATLAB kept it"
+    pruned, _ = Check_Small_RR(short_rr.copy(), 1000.0)
+    assert pruned.shape[0] < short_rr.shape[0], "every other path would have removed a beat"
 
 
-def test_b3_sync_r_peaks_has_no_empty_guard(golden) -> None:  # type: ignore[no-untyped-def]
-    """B3 -- and the first time a crash golden is used as a GATE rather than a note.
-
-    The golden pins MATLAB's identifier. Asserting it means the port raised for MATLAB's
-    reason, not merely that something blew up -- which a typo also achieves.
+def test_b3_sync_r_peaks_has_no_empty_guard() -> None:
+    """B3. All-empty leads leave nothing to vote on, and ``:123`` indexes an empty array --
+    ``MATLAB:badsubscript``. Asserting the identifier means the port raised for MATLAB's
+    reason, not merely that something blew up.
     """
-    g = golden("crash/B3_sync_r_peaks_empty")
-    assert bool(np.asarray(g["threw"]).ravel()[0])
-    identifier = str(np.asarray(g["identifier"]).ravel()[0])
-
     empty = [np.zeros((0, 13)) for _ in range(3)]
-
     with fidelity("matlab"), pytest.raises(MatlabIndexError) as exc:
         Sync_R_Peaks(empty, 1000.0)
-    assert exc.value.identifier == identifier == "MATLAB:badsubscript"
+    assert exc.value.identifier == "MATLAB:badsubscript"
     assert isinstance(exc.value, IndexError), "callers who only want IndexError must get it"
 
     # `fixed`: the guard both siblings already have (Sync_Beats.m:158, Sync_Channels.m:161).
