@@ -299,6 +299,20 @@ stage ends green against the R0 oracle and is sized for one working session.
   documented `Fixes` registry instead of scattered globals.
 - **Gate:** `test_regression` green in both modes; the ~dozen number-moving toggles still flip correctly
   (assert both behaviors); everything else is single-path. **Risk:** medium.
+- **Status (2026-07-17): COMPLETE.** One registry replaced the 11 `_bNN_*()` helpers and 10 inline
+  `strict_matlab()` branches: `_FIXES` (the 19 switchable output-affecting bugs, id → rationale),
+  `fix_active(id)` (defaults to the global mode; F1 holds) and `only_fix(id)` (the per-bug measurement
+  primitive) now live in `ecgdeli/_fidelity.py`. Every call-site reads `fix_active("Bxx")`; the two-arm
+  value logic (B11's 0/1, B15's `lvl`/5, B16's 6/7, B26's ms) stays at the call-site. Delivered in seven
+  bit-identical commits (0 = infra + `tests/test_fidelity.py`; 1–6 = one module group each), each `make ci`
+  green and `test_regression` byte-identical in **both** modes. Tests flip a single bug via `only_fix`
+  (replacing the `_only` monkeypatch and the `SB.strict_matlab` namespace trick); the global-mode
+  `fidelity("fixed")` delta tests were untouched. **B17's retracted-fix vestige**
+  (`_b17_continue_matches_entry`, constant `False`) was collapsed to its live `xor` branch — output-neutral,
+  B17 stays `replicated`, no `_FIXES` row. `_b48_phantom_rows` (pure) and the `_b17_*` retry trio (live
+  logic) remain; **zero `strict_matlab()` call-sites survive in `_matlab/`** — it is now only the internal
+  primitive `fix_active` builds on. B4/B5 are documented in `_FIXES` as one coupled defect (never flip
+  alone). Final suite: **482 passed, 2 skipped**, coverage ≥ 94.8, ruff/mypy clean.
 
 ### R5 — Rename the core: `_matlab/` → `core/`, functions → idiomatic snake_case
 - Rename the package dir and the 1:1 functions (`QRS_Detection`→`detect_qrs`, `T_Detection`→`detect_t`,
