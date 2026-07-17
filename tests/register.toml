@@ -111,6 +111,19 @@ remove_qrs_single_nan_rows = "85 of 1849"
 # checkable (the dtype propagates and the path is not a no-op).
 b40_single_precision_ulp = "within 1 float32 ULP on 8% of blanked samples"
 
+# E37: P_Detection.m:203 sorts an RR interval's wavelet extrema by |amplitude| and the winner
+# BECOMES the P peak. When the top two agree to within a few ULP the winner is decided by float
+# noise -- in MATLAB too -- so the P peak is not determined by the algorithm. The tie itself is
+# still demonstrable on committed data: test_p_detection.py::
+# test_the_p_peak_is_numerically_undecidable_on_some_beats finds an EXACT tie (bit-identical
+# |amp|, 22 samples apart) on incartdb__I01 lead 7. What died with the corpus is which way
+# MATLAB's coin LANDED: these two counts, and qtdb__sel104's consequence -- a 1-ULP tie there
+# changed the BEAT COUNT of FPT_MultiChannel from 6 to 5, propagating through Sync_Beats' median
+# and Check_Position_ECG_Waves, so the undecidability is not confined to columns 1-3. Recorded
+# so nobody reads a green suite as proof the port matches MATLAB on a coin-flip.
+e37_tie_leads = "21 of 1849"
+e37_tie_beats = "41 of 24876"
+
 [taxonomy]
 # R4a classification (refactor stage R4a). Orthogonal to `status` above: `status` records what a
 # bug IS; `class` records its R4a disposition. Reasoning per bug: porting/PARITY.md "R4a taxonomy".
