@@ -39,7 +39,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from ecgdeli._errors import MatlabIndexError, MatlabValueError
-from ecgdeli._fidelity import strict_matlab
+from ecgdeli._fidelity import fix_active
 from ecgdeli._matlab.filtering.ecg_baseline_removal import ECG_Baseline_Removal
 from ecgdeli._matlab.filtering.ecg_high_low_filter import ECG_High_Low_Filter
 from ecgdeli._matlab.processing._shared import poincare_score
@@ -60,11 +60,6 @@ from ecgdeli.compat import (
 #: The cumulative-energy fraction that fixes T onset and (mirrored) T offset.
 _THRESHOLD_DISTRIBUTION_ON = 0.3
 _THRESHOLD_DISTRIBUTION_OFF = 0.3
-
-
-def _b9_use_selection() -> bool:
-    """B9 twin: index ``TPOS_vector`` by ``Ind_QRS_normal(i)``, not the loop counter."""
-    return not strict_matlab()
 
 
 def Check_T_Wave(signal: ArrayLike, samplerate: float, FPT: ArrayLike, *varargin: object) -> F64:
@@ -214,7 +209,7 @@ def _t_type(
     MP: F64 = np.zeros((n_sel, 2))
     for i in range(1, n_sel + 1):
         # PARITY(B9 twin): reads TPOS_vector(i) by the loop counter; `fixed` selects it.
-        b = int(Ind_QRS_normal[i - 1]) if _b9_use_selection() else i
+        b = int(Ind_QRS_normal[i - 1]) if fix_active("B9") else i
         tpos = int(TPOS_vector[b - 1])
         if tpos - L_width < 1 or tpos + R_width > signal.size:
             continue  # the skipped row stays [0, 0] and still enters the quantiles.

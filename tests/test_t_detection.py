@@ -27,8 +27,6 @@ borrow -- are recorded in ``register.toml`` (see
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -36,8 +34,8 @@ import numpy as np
 import pytest
 
 from ecgdeli._errors import MatlabIndexError, MatlabUndefinedError
-from ecgdeli._fidelity import fidelity
-from ecgdeli._matlab.processing import Annotate_ECG_Multi, QRS_Detection, t_detection
+from ecgdeli._fidelity import fidelity, only_fix
+from ecgdeli._matlab.processing import Annotate_ECG_Multi, QRS_Detection
 from ecgdeli._matlab.processing.t_detection import (
     T_Detection,
     _delineate,
@@ -142,23 +140,6 @@ def _stages(sig: np.ndarray, fs: float, fpt: np.ndarray) -> dict[str, Any]:
         "TON_vector": TON,
         "TOFF_vector": TOFF,
     }
-
-
-@contextmanager
-def _only(mod: Any, attr: str, value: Any) -> Iterator[None]:
-    """Flip **one** replicated defect, not all of them.
-
-    ``fidelity("fixed")`` turns every arm on at once, which is right for a user and wrong for
-    a measurement: B11's ``- 1`` moves ``isoPosition`` on every lead, so a B13 blindness test
-    run through the global flag reports B13 as *visible* when what actually moved was B11.
-    Both of this module's `fixed`-mode tests were written that way first, and both were wrong.
-    """
-    old = getattr(mod, attr)
-    setattr(mod, attr, value)
-    try:
-        yield
-    finally:
-        setattr(mod, attr, old)
 
 
 def _exact(actual: Any, expected: Any) -> bool:
@@ -485,12 +466,13 @@ def test_the_oracle_invisible_branches_are_recorded(key: str) -> None:
     input the surviving R0 oracle cannot supply, so the finding is preserved in
     ``register.toml`` rather than left as a green test that would silently stop covering it:
 
-    * ``b15_fs200_crash`` -- B15's hardcoded ``Dx(...,5)`` (``T_Detection.m:478``,
-      ``_b15_column`` here) is out of bounds only when the wavelet level drops below 5, i.e. at
-      ``fs < 224``. The oracle's lowest rate is 250 Hz, so neither the crash (bundled record
-      lead I at fs=200) nor its negative control (lead aVL, which does **not** throw -- proving
-      the port is not an unconditional sub-224 raise) can be driven. The register's
-      "crashes for fs < 224" is itself an over-claim: 9 of 12 leads throw, aVL/V2/V3 do not.
+    * ``b15_fs200_crash`` -- B15's hardcoded ``Dx(...,5)`` (``T_Detection.m:478``, the
+      ``fix_active("B15")`` column here) is out of bounds only when the wavelet level drops
+      below 5, i.e. at ``fs < 224``. The oracle's lowest rate is 250 Hz, so neither the crash
+      (bundled record lead I at fs=200) nor its negative control (lead aVL, which does **not**
+      throw -- proving the port is not an unconditional sub-224 raise) can be driven. The
+      register's "crashes for fs < 224" is itself an over-claim: 9 of 12 leads throw, aVL/V2/V3
+      do not.
     * ``t_negative_cascade_branch5`` -- ``_cascade_negative``'s branch 5 (the "dead,
       symmetrically" ``pos_pos[-1]`` return) is reached by **0 of 8** oracle records; only
       ``qtdb__sel104`` lead 01 (a non-oracle record) ever did.
@@ -559,13 +541,8 @@ def test_each_fixed_arm_moves_at_least_one_lead() -> None:
             n += 1
             sig, fs, fpt = _inputs(g)
             strict = _stages(sig, fs, fpt)
-            for bug, (attr, value) in {
-                "B9": ("_b9_use_selection", lambda: True),
-                "B11": ("_b11_off", lambda: 1),
-                "B15": ("_b15_column", lambda lvl: lvl),
-                "B23": ("_b23_test_after_trim", lambda: True),
-            }.items():
-                with _only(t_detection, attr, value):
+            for bug in ("B9", "B11", "B15", "B23"):
+                with only_fix(bug):
                     fx = _stages(sig, fs, fpt)
                 same_tt = strict["T_type"] == fx["T_type"] or (
                     np.isnan(strict["T_type"]) and np.isnan(fx["T_type"])
@@ -635,7 +612,7 @@ def test_the_two_prunes_share_a_bound() -> None:
     # And they must share the B11 offset too: correcting one list's indices but not the
     # other's would shift them relative to the same bound, which breaks the interleaving
     # argument just as surely as two different bounds would.
-    assert src.count("b11 = _b11_off()") == 1
+    assert src.count('b11 = int(fix_active("B11"))') == 1
 
 
 def test_mfindpeaks_keeps_matlabs_plateau_rule() -> None:

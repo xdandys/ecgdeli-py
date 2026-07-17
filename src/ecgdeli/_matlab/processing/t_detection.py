@@ -32,7 +32,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from ecgdeli._errors import MatlabIndexError, MatlabUndefinedError, MatlabValueError
-from ecgdeli._fidelity import strict_matlab
+from ecgdeli._fidelity import fix_active
 from ecgdeli._matlab.filtering.ecg_baseline_removal import ECG_Baseline_Removal
 from ecgdeli._matlab.filtering.ecg_high_low_filter import ECG_High_Low_Filter
 from ecgdeli._matlab.processing._shared import poincare_score
@@ -55,46 +55,12 @@ from ecgdeli.compat import (
 _THRESHOLD_DISTRIBUTION = 0.3
 
 
-# --------------------------------------------------------------------------------------
-# One named toggle per replicated defect. Each reads the global fidelity flag, so
-# ``fidelity("fixed")`` flips them all together, but they stay separate functions so each can
-# be patched one at a time and each fix stays greppable (B11 in particular is 30 sites).
-# --------------------------------------------------------------------------------------
-
-
 #: ``TOFF_vector`` NaN-init is what makes ``_toff_precedence``'s ``nanmean`` a prefix mean;
 #: zero-init would make it a whole-array mean and diverge on the first half of every record.
 _TOFF_INIT = np.nan
 
 #: The second baseline pass runs over the 750 ms baseline, not the signal. ``False`` = MATLAB.
 _BASELINE2_FROM_SIGNAL = False
-
-
-def _b9_use_selection() -> bool:
-    """B9: index MP/SP by ``Ind_QRS_normal(i)`` instead of the bare loop counter."""
-    return not strict_matlab()
-
-
-def _b11_off() -> int:
-    """B11: the ``- 1`` that 30 window-relative-to-absolute conversions are missing.
-
-    ``0`` replicates ECGdeli (every T fiducial lands one sample late); ``1`` applies the
-    correction that the two correct sites already use.
-    """
-    return 0 if strict_matlab() else 1
-
-
-def _b15_column(lvl: int) -> int:
-    """B15: the hardcoded ``Dx(..., 5)`` where every neighbouring line uses ``lvl``."""
-    return lvl if not strict_matlab() else 5
-
-
-def _b23_test_after_trim() -> bool:
-    """B23: test ``length(Ind_QRS_normal)`` AFTER the trim that empties it, not before.
-
-    As written the guard tests the pre-trim length and never fires.
-    """
-    return not strict_matlab()
 
 
 def T_Detection(signal: ArrayLike, samplerate: float, FPT: ArrayLike) -> F64:
@@ -378,7 +344,7 @@ def _isoline(Dx: F64, fpt: F64, samplerate: float, nxt: float, n_beats: int) -> 
         # PARITY(B11): ``find(...) + window_start`` -- the ``- 1`` is missing here too, so a
         # crossing between mask elements k and k+1 is recorded one sample right of the window.
         hits = np.flatnonzero(np.asarray(zc)) + 1  # 1-based, as MATLAB's find
-        zerocrossings = [float(h + offset - _b11_off()) for h in hits]
+        zerocrossings = [float(h + offset - int(fix_active("B11"))) for h in hits]
 
         if zerocrossings:
             zc_arr = np.asarray(zerocrossings, dtype=np.float64)
@@ -497,7 +463,7 @@ def _t_type(
     index = (SCORE[:, 0] >= -Thl1) & (SCORE[:, 1] <= 0)  # `index` reused as a mask.
     Ind_QRS_normal = np.flatnonzero(index) + 2  # `find(index)+1`, 1-based.
 
-    if not _b23_test_after_trim():
+    if not fix_active("B23"):
         if len(Ind_QRS_normal) < 2:  # Tests the PRE-trim length. That is B23.
             Ind_QRS_normal = np.arange(2, X.shape[0] + 1)
         else:
@@ -517,7 +483,7 @@ def _t_type(
 
     for i in range(1, n_sel + 1):
         # PARITY(B9): i, not Ind_QRS_normal(i).
-        b = int(Ind_QRS_normal[i - 1]) if _b9_use_selection() else i
+        b = int(Ind_QRS_normal[i - 1]) if fix_active("B9") else i
 
         L_width = max(1, int(mround(TPOS_vector[b - 1] - fpt[b - 1, 5] - 25e-3 * samplerate)))
         # Keep the raw loop counter in BOTH modes: the neighbour reads are the ambiguous
@@ -639,7 +605,7 @@ def _tpeak(
             else:
                 bound = intervalSigmoid[i, 0]
             # PARITY(B11): `+ tpos - L_width`, missing the `- 1`. Both lists, same bound.
-            b11 = _b11_off()
+            b11 = int(fix_active("B11"))
             I_ext_pos = I_ext_pos[~(I_ext_pos + tpos - L_width - b11 > bound)]
             I_ext_neg = I_ext_neg[~(I_ext_neg + tpos - L_width - b11 > bound)]
 
@@ -667,7 +633,7 @@ def _tpeak(
                 TPEAK_vector,
                 fpt,
             )
-            TPEAK_vector[i - 1] = tpeak_rel + tpos - L_width - _b11_off()  # PARITY(B11)
+            TPEAK_vector[i - 1] = tpeak_rel + tpos - L_width - int(fix_active("B11"))  # PARITY(B11)
 
             # Bounds guard -- and it lets the refinement reach len(signal)+1. See docstring.
             if TPEAK_vector[i - 1] - w40 < 1 or TPEAK_vector[i - 1] + w40 > signal.size:
@@ -676,7 +642,7 @@ def _tpeak(
             win = signal[tp - w40 - 1 : tp + w40]
             # normal==1 -> MAX (a positive T under a positive T_type).
             k = int(np.argmax(win)) if normal == 1 else int(np.argmin(win))
-            TPEAK_vector[i - 1] = tp + (k + 1) - w40 - _b11_off()  # PARITY(B11)
+            TPEAK_vector[i - 1] = tp + (k + 1) - w40 - int(fix_active("B11"))  # PARITY(B11)
         else:
             tpeak_rel, normal = _cascade_negative(
                 wt_lvl,
@@ -692,7 +658,7 @@ def _tpeak(
                 TPEAK_vector,
                 fpt,
             )
-            TPEAK_vector[i - 1] = tpeak_rel + tpos - L_width - _b11_off()  # PARITY(B11)
+            TPEAK_vector[i - 1] = tpeak_rel + tpos - L_width - int(fix_active("B11"))  # PARITY(B11)
 
             if TPEAK_vector[i - 1] - w40 < 1 or TPEAK_vector[i - 1] + w40 > signal.size:
                 continue
@@ -701,7 +667,7 @@ def _tpeak(
             # THE POLARITY INVERTS: here normal==1 means a NEGATIVE T -> MIN. This is why the
             # two cascades are not one function with a sign flag.
             k = int(np.argmin(win)) if normal == 1 else int(np.argmax(win))
-            TPEAK_vector[i - 1] = tp + (k + 1) - w40 - _b11_off()  # PARITY(B11)
+            TPEAK_vector[i - 1] = tp + (k + 1) - w40 - int(fix_active("B11"))  # PARITY(B11)
 
     return TPEAK_vector
 
@@ -867,8 +833,8 @@ def _delineate(
     TON = np.zeros(n_beats)
     TOFF = np.zeros(n_beats)
 
-    off = _b11_off()  # PARITY(B11): the - 1 that 30 sites are missing.
-    b15_col = _b15_column(lvl)  # PARITY(B15): the literal column 5.
+    off = int(fix_active("B11"))  # PARITY(B11): the - 1 that 30 sites are missing.
+    b15_col = lvl if fix_active("B15") else 5  # PARITY(B15): MATLAB hardcodes the literal 5.
 
     for i in range(1, n_beats + 1):
         L_width = max(1, int(mround(TPEAK_vector[i - 1] - fpt[i - 1, 5] - 25e-3 * samplerate)))

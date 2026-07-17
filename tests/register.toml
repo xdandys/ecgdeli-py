@@ -87,7 +87,7 @@ remove_qrs_single_arithmetic = "uncovered-but-documented"
 # needs an input the R0 oracle cannot supply, so it survives as a recorded fact rather than a
 # green test (guarded by test_t_detection.py::test_the_oracle_invisible_branches_are_recorded):
 #
-#   * B15's hardcoded Dx(...,5) (T_Detection.m:478, _b15_column) is out of bounds only when the
+#   * B15's hardcoded Dx(...,5) (T_Detection.m:478, fix_active("B15")) is out of bounds only when the
 #     wavelet level drops below 5 -- i.e. fs < 224. The oracle's lowest rate is 250 Hz, so
 #     neither the crash (bundled record lead I at fs=200) nor its negative control (lead aVL,
 #     which does NOT throw) can be driven. "Crashes for fs<224" is itself an over-claim: 9 of 12
