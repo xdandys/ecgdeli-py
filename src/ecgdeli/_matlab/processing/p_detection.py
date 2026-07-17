@@ -31,7 +31,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from ecgdeli._errors import MatlabIndexError, MatlabValueError
-from ecgdeli._fidelity import strict_matlab
+from ecgdeli._fidelity import fix_active
 from ecgdeli._matlab.processing.remove_qrst import Remove_QRST
 from ecgdeli.compat import (
     F64,
@@ -82,83 +82,6 @@ _WAVELET_LEVEL_OFFSET = 0
 #: identity-minus-Gaussian high-pass. Drop the spike and you get a low-pass where a
 #: high-pass belongs.
 _HP_IDENTITY_SPIKE = True
-
-
-# --------------------------------------------------------------------------------------
-# One named toggle per replicated defect. Each reads the global fidelity flag, so
-# ``fidelity("fixed")`` flips them all together.
-# --------------------------------------------------------------------------------------
-
-
-def _b16_clamp_column() -> int:
-    """B16: the overrun clamp writes P onset (col 6) where P offset (col 7) was meant.
-
-    The guard tests offset > length(signal), so the target must be 7. As written, an
-    overrunning offset clamps onset instead and leaves the offset unclamped, giving Pon >> Poff
-    (an inverted P wave). Returns the 1-based column to clamp.
-    """
-    return 6 if strict_matlab() else 7
-
-
-def _b17_continue_matches_entry() -> bool:
-    """B17: the retry loop's entry test (``and``) and continue test (``xor``) contradict.
-
-    At most one of the two underlying predicates can be false at a time, so the loop is entered
-    only when the candidate is not an extremum and continues only while it is one -- the retry
-    mechanism is dead on the main path (fires on 0 of 3230 corpus beats). Its real consequence:
-    P peaks landing outside the declared ``[on, off]`` window are never rejected.
-
-    Returns ``False`` in both production modes; the ``xor`` branch is the live behaviour.
-    """
-    return False
-
-
-def _b45_align_index_spaces() -> bool:
-    """B45: the delineation snapping conflates two index spaces.
-
-    ``area_*`` is a cumsum (column) index, ``inflpoint_*`` is a find-over-diff index; they
-    differ by one and the code applies one formula to both, so exactly one of each pair lands
-    right and they cross diagonally: Pon-via-inflection and Poff-via-area are correct,
-    Pon-via-area is one late, Poff-via-inflection is one early. Net effect (measured on 708
-    banked beats): P offset one sample EARLY on 696/708, the late Pon on 1. One defect across
-    six sites with one atomic toggle -- a partial fix produces behaviour no golden can validate.
-    """
-    return not strict_matlab()
-
-
-def _b46_search_p_clip() -> bool:
-    """B46: ``search_p``'s left-clip reconstruction is wrong, and crashes.
-
-    The left-clip window starts at sample 1, so the extremum's absolute position is simply
-    ``idx``; the code instead invents ``2*wt_max - p_width + idx - 1``. Two banked consequences:
-    a wrong position, and -- for a small enough ``wt_max`` -- a non-positive index that makes
-    the later ``filteredsignal(p(1,1))`` throw MATLAB:badsubscript.
-
-    The ``fixed`` arm reconstructs ``p(1,1) = idx``, removing both faces at once (they are the
-    same bug and must not be split). Reachable only with ``take_wt_max = 0``; see B47 for the
-    boundary.
-    """
-    return not strict_matlab()
-
-
-def _b47_clip_guard_inclusive() -> bool:
-    """B47: the clip guards use ``< 0``, and the empty-template guards are dead.
-
-    Two faces of a guard written for a 0-based world in a 1-based language:
-
-    * Clip guard: ``wt_max - p_width == 0`` makes the strict ``< 0`` false, so control slices
-      ``filteredsignal(0 : 2*p_width)`` -- index zero, MATLAB:badsubscript. A one-sample
-      boundary between B46's wrong answer and a crash.
-    * Empty-template guards: on a degenerate template the finds return empty and
-      ``if [] >= segmint-1`` is false, so the guards cannot fire; ``area_pwavetemp_minus(end)``
-      then throws on an empty cumsum -- this, not ``mahal`` (which returns all-NaN without
-      complaint), is what actually kills a dead lead.
-
-    The ``fixed`` arm tests ``< 1`` (so the boundary clips instead of crashing) and gives the
-    template guards an ``isempty`` fallback -- the 50 ms fallbacks are already written and
-    simply unreachable.
-    """
-    return not strict_matlab()
 
 
 def _b48_phantom_rows(n_d: int) -> int:
@@ -617,12 +540,10 @@ def _b17_continue(row: F64, d_filteredsignal: F64, on_i: float) -> bool:
     """``xor(A, B) && p >= on(i)`` -- true only while the candidate is an extremum.
 
     The exact opposite of the entry test, which is why the loop body runs on 0 of 3230 corpus
-    beats. The ``xor`` branch is the behaviour in both production modes; see
-    :func:`_b17_continue_matches_entry`.
+    beats. B17's ``and``-branch fix was retracted at Stage 10 (it degraded output), so the
+    ``xor`` branch is the behaviour in BOTH production modes -- the only live path.
     """
     a, b = _b17_predicates(row, d_filteredsignal)
-    if _b17_continue_matches_entry():
-        return (a and b) or bool(row[0] <= on_i)
     return (a != b) and bool(row[0] >= on_i)  # `xor(a, b) && p >= on`
 
 
@@ -678,13 +599,13 @@ def _clip_extremum(filteredsignal: F64, w: int, p_width: int, n: int, *, take_ma
     """
     pick = np.argmax if take_max else np.argmin
 
-    left_clips = (w - p_width < 1) if _b47_clip_guard_inclusive() else (w - p_width < 0)
+    left_clips = (w - p_width < 1) if fix_active("B47") else (w - p_width < 0)
 
     if left_clips:
         # The window starts at sample 1, so the extremum's absolute position IS ``idx``.
         seg = _window(filteredsignal, 1, w + p_width)
         idx = int(pick(seg)) + 1
-        if _b46_search_p_clip():
+        if fix_active("B46"):
             return float(idx)  # fixed: the window began at 1
         # Verbatim: 2*w - p_width + idx - 1. Wrong, and for a small enough ``w`` it goes
         # non-positive, which makes the later read throw.
@@ -829,7 +750,7 @@ def _template_block(segments_pos: F64, segmint: int, samplerate: float) -> tuple
     # so the guards written to catch a degenerate template are unreachable on one, and the
     # 50 ms fallbacks below them are dead code.
     fifty = int(mround(50e-3 * samplerate))
-    if _b47_clip_guard_inclusive():
+    if fix_active("B47"):
         if pon_template is None or pon_template >= segmint - 1:
             pon_template = segmint - fifty
         if poff_template is None or poff_template <= segmint + 1:
@@ -874,12 +795,12 @@ def _delineate_block(
     Onset comes from the "minus" half of the window (before the peak), offset from the "plus"
     half; each is estimated by a cumulative-energy fraction then snapped to the nearest
     inflection point. The snapping is where B45 lives: the energy index and the inflection index
-    are in different coordinate systems and one formula is applied to both. See
-    :func:`_b45_align_index_spaces`.
+    are in different coordinate systems and one formula is applied to both (six sites, ``fix45``);
+    ``fix_active("B45")`` reconciles them.
     """
     out: F64 = np.zeros((p_pos.shape[0], 7), dtype=np.float64)
     out[:, :5] = p_pos
-    fix45 = _b45_align_index_spaces()
+    fix45 = fix_active("B45")
 
     for i in range(1, out.shape[0] + 1):
         seg = segments_pos[i - 1, :]
@@ -931,8 +852,9 @@ def _delineate_block(
         if out[i - 1, 5] < 1:
             out[i - 1, 5] = 1
         if out[i - 1, 6] > n_signal:
-            # B16: clamp writes column 6 (P onset) where column 7 (P offset) was meant.
-            out[i - 1, _b16_clamp_column() - 1] = n_signal
+            # PARITY(B16): the overrun clamp writes column 6 (P onset) where column 7 (P offset)
+            # was meant; `fixed` targets column 7. Returns the 1-based column.
+            out[i - 1, (7 if fix_active("B16") else 6) - 1] = n_signal
         if out[i - 1, 6] > local_fpt[i - 1, 4]:  # P offset must precede Q
             out[i - 1, 6] = local_fpt[i - 1, 4] - mround(30e-3 * samplerate)
 

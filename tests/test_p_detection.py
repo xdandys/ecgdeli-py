@@ -31,8 +31,6 @@ from __future__ import annotations
 import contextlib
 import io
 import warnings
-from collections.abc import Iterator
-from contextlib import contextmanager
 from typing import Any
 
 import numpy as np
@@ -40,6 +38,7 @@ import pytest
 
 import ecgdeli
 from ecgdeli._errors import MatlabIndexError, MatlabValueError
+from ecgdeli._fidelity import only_fix
 from ecgdeli._matlab.processing import p_detection as P  # noqa: N812
 from ecgdeli._matlab.processing.p_detection import P_Detection
 from ecgdeli._matlab.processing.remove_qrst import Remove_QRST
@@ -68,27 +67,6 @@ def _run(sig: Any, fs: float, fpt: F64, *varargin: object) -> F64:
     """``P_Detection`` with its ``disp`` chatter swallowed."""
     with contextlib.redirect_stdout(io.StringIO()):
         return P_Detection(sig, fs, fpt, *varargin)
-
-
-@contextmanager
-def _only(attr: str, value: Any) -> Iterator[None]:
-    """Flip **one** named toggle, leaving every other defect replicated.
-
-    ``fidelity("fixed")`` flips them all together, and that **confounds the measurement**. It is
-    not a hypothetical: the first version of the B18 test used the global flag and the fixture
-    stopped throwing altogether -- because B17's fixed arm resurrects a retry loop that moves
-    the P peaks, so the beat B18 was aimed at was no longer near the end of the record. The test
-    would have reported "B18's fixed arm does nothing", which is true of the *measurement* and
-    false of the *fix*.
-
-    Stage 7 learned this and wrote it down; Stage 8 re-learned it anyway. One toggle at a time.
-    """
-    previous = getattr(P, attr)
-    setattr(P, attr, value)
-    try:
-        yield
-    finally:
-        setattr(P, attr, previous)
 
 
 # ======================================================================================
@@ -273,7 +251,7 @@ def test_the_left_clip_reports_the_wrong_sample() -> None:
     true_idx = float(np.argmax(replaced[: int(wt_max[0]) + p_width]) + 1)
     assert got[0] != true_idx, "the clip reconstruction is not wrong -- re-read B46"
 
-    with _only("_b46_search_p_clip", lambda: True):
+    with only_fix("B46"):
         fixed = P._search_p(replaced, wt_max, FS, 0.0)
     assert fixed[0] == true_idx, "B46's fixed arm must return the window's own index"
 
@@ -296,7 +274,7 @@ def test_the_left_clip_can_go_non_positive_and_throw() -> None:
         P._search_p(decreasing, wt_max, fs, 0.0)
     assert exc.value.identifier == "MATLAB:badsubscript"
 
-    with _only("_b46_search_p_clip", lambda: True):
+    with only_fix("B46"):
         fixed = P._search_p(decreasing, wt_max, fs, 0.0)
     assert fixed[0] == 2.0, "the fixed arm must return the window's own argmax"
 
@@ -316,7 +294,7 @@ def test_the_clip_guard_boundary_falls_through_to_index_zero() -> None:
         P._search_p(replaced, wt_max, FS, 0.0)
     assert exc.value.identifier == "MATLAB:badsubscript"
 
-    with _only("_b47_clip_guard_inclusive", lambda: True):
+    with only_fix("B47"):
         fixed = P._search_p(replaced, wt_max, FS, 0.0)
     assert fixed[0] > 0, "the inclusive guard must produce a usable index rather than throw"
 
