@@ -1,27 +1,31 @@
 """Stage 6 -- ``Remove_PQRS``, ``Remove_QRST`` and ``Remove_QRS_single``.
 
-The port was exact on the first run, on every corpus lead, as in Stages 4 and 5. So most of
-what is below is not there to check the arithmetic -- it is there to check that *the gates
-can see the arithmetic*. Three of them cannot, and those are the interesting tests:
+``Remove_QRST`` and ``Remove_PQRS`` both run inside the pipeline (``p_detection.py:305`` and
+``t_detection.py:184``), so their end-to-end arithmetic is gated by ``test_regression.py`` on
+eight oracle records. What is left here is the branch behaviour those records do not reach --
+measured over the whole 1849-lead corpus, **zero** leads take the left clips, the S == 0 arms,
+or B7b's throw -- plus the blindness claims that say which gate does the real work.
 
-* ``intervalSigmoid`` is **blind** to the sigmoid span and to the whole baseline block, so
-  `Remove_PQRS`'s output 2 -- the only output of it that was ever banked before this stage
-  -- would have passed a port that got both of those wrong.
-* ``perc`` is **blind** to every one of `Remove_QRST`'s three window branches.
-* The Tier-1 fixtures are **blind** to the ``sqrt(2)`` divide/multiply distinction, which
-  only 19 of 1849 corpus leads can see at all.
+Two things make these tests cheap to self-generate:
 
-Each of those is asserted, in both directions, so that nobody later deletes the gate that
-does the work believing the cheap one covers it.
+* ``intervalSigmoid``/``intervalNotSigmoid`` depend only on the FPT, the sample rate and the
+  signal's **length** -- never its sample values. So a ``synth_ecg`` beat train substitutes for
+  the MATLAB-generated signal with no loss on every geometry assertion.
+* ``perc`` likewise depends only on FPT column 6 and the sample rate (that is E28's whole
+  point). So the values MATLAB banked are reproducible here **exactly**, from a hand-built FPT
+  on a synthetic signal, and are pinned below as constants rather than loaded from an ``.npz``.
+
+``Remove_QRS_single`` is the exception and is called out in ``test_remove_qrs_single_arithmetic_
+is_recorded_as_uncovered``: it has no caller anywhere in ``src/``, so the oracle cannot reach
+it, and the MATLAB sweep that gated its sample values is gone. Its geometry is pinned here; its
+arithmetic is not pinned by anything, and that is recorded rather than papered over.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Any
+import inspect
 
 import numpy as np
-import numpy.typing as npt
 import pytest
 
 from ecgdeli._errors import MatlabError, MatlabIndexError
@@ -32,101 +36,37 @@ from ecgdeli._matlab.processing import (
     Remove_QRST,
     _shared,
 )
-from ecgdeli._matlab.processing import remove_qrst as remove_qrst_mod
-from tests.conftest import ATOL, GOLDEN_DIR, GOLDEN_FULL_DIR, RTOL, assert_close
+from ecgdeli.compat import F64
+from tests._synth import real_ecg, synth_ecg
+from tests.conftest import ATOL, RTOL, register
 
-# ---------------------------------------------------------------------------- discovery
+FS = 1000.0
 
-STAGE6 = GOLDEN_DIR / "stage6"
-DEEP = GOLDEN_FULL_DIR / "deep"
-SWEEP = GOLDEN_FULL_DIR / "stage6"
-
-SYNTH = sorted(p.stem.removeprefix("synth__") for p in STAGE6.glob("synth__*.npz"))
-UNITS = sorted(p.stem.removeprefix("qrst_unit__") for p in STAGE6.glob("qrst_unit__*.npz"))
-DEEP_RECORDS = sorted(p.name for p in DEEP.iterdir() if p.is_dir()) if DEEP.exists() else []
-SWEEP_RECORDS = sorted(p.stem for p in SWEEP.glob("*.npz")) if SWEEP.exists() else []
+#: A 5400-sample beat train. Long enough for every FPT below to sit inside it with margin, and
+#: irrelevant to the results except through its length -- see the module docstring.
+SIGNAL: F64 = synth_ecg(n_beats=7, rr=0.8)
 
 
-def _load(path: Path) -> dict[str, npt.NDArray[Any]]:
-    with np.load(path, allow_pickle=False) as npz:
-        return {k: npz[k] for k in npz.files}
-
-
-def _deep_leads(record: str, function: str, checkpoint: str) -> list[dict[str, Any]]:
-    """Every lead's checkpoint for one deep record, with the lead number attached."""
-    out = []
-    for lead_dir in sorted((DEEP / record).glob("lead*")):
-        f = lead_dir / function / f"{function}__{checkpoint}.npz"
-        if f.exists():
-            d = dict(_load(f))
-            d["_lead"] = int(lead_dir.name.removeprefix("lead"))  # type: ignore[assignment]
-            out.append(d)
-    return out
-
-
-def _scalar(x: npt.ArrayLike) -> float:
-    return float(np.asarray(x).ravel()[0])
-
-
-# =========================================================== Remove_QRST -- the free gate
-#
-# Its input, BOTH outputs and the FPT it ran on all sit in one banked workspace
-# (P_Detection__exit), because P_Detection.m:98 is its caller and nothing overwrites
-# `replaced_signal` before the checkpoint fires. So this gate cost no MATLAB at all, and it
-# is the strongest one in the stage: 1849 lead-records, y == f(x) by construction (E11).
-
-
-@pytest.mark.slow
-@pytest.mark.skipif(not DEEP_RECORDS, reason="run `make goldens-deep`")
-@pytest.mark.parametrize("record", DEEP_RECORDS)
-def test_remove_qrst_matches_the_deep_sweep(record: str) -> None:
-    checked = 0
-    for g in _deep_leads(record, "P_Detection", "exit"):
-        fpt = np.asarray(g["FPT"], dtype=np.float64)
-        if fpt.shape[0] < 3:
-            continue
-        fs = _scalar(g["samplerate"])
-        got, perc = Remove_QRST(g["filteredsignal"], fs, fpt)
-
-        assert_close(got, g["replaced_signal"].ravel(), what=f"{record} lead {g['_lead']}")
-        # `perc` is a fiducial quantity, not a diagnostic -- P_Detection.m:162 places every
-        # P-wave search window with it -- so it is asserted EXACTLY, not at a tolerance.
-        assert perc == _scalar(g["ant"]), f"{record} lead {g['_lead']}: perc != ant"
-        checked += 1
-    if not checked:
-        pytest.skip(f"{record}: no lead with 3+ beats")
-
-
-@pytest.mark.slow
-@pytest.mark.skipif(not DEEP_RECORDS, reason="run `make goldens-deep`")
-def test_perc_is_bit_exact_on_every_corpus_lead() -> None:
-    """The headline: `perc` reproduces MATLAB's `ant` to the last bit, 1849 times.
-
-    Not "within 1e-9". Bit-exact. That is what makes the sabotage tests below meaningful --
-    a single ULP of drift in the Poincare rotation moves it by 2.7e-03 on 19 records.
+def _fpt(**cols: list[float]) -> F64:
+    """An FPT with the named 0-based columns set. Column 4 = QRS onset, 5 = Q, 6 = R (the R
+    peak MATLAB calls column 6), 7 = S, 8 = QRS offset.
     """
-    n = 0
-    for record in DEEP_RECORDS:
-        for g in _deep_leads(record, "P_Detection", "exit"):
-            fpt = np.asarray(g["FPT"], dtype=np.float64)
-            if fpt.shape[0] < 3:
-                continue
-            _, perc = Remove_QRST(g["filteredsignal"], _scalar(g["samplerate"]), fpt)
-            assert perc == _scalar(g["ant"]), f"{record} lead {g['_lead']}"
-            n += 1
-    assert n == 1849, f"expected 1849 corpus lead-records, gated {n}"
+    n = len(next(iter(cols.values())))
+    fpt: F64 = np.zeros((n, 13), dtype=np.float64)
+    for key, vals in cols.items():
+        fpt[:, int(key.lstrip("_"))] = vals
+    return fpt
 
 
-@pytest.mark.parametrize("record", UNITS)
-def test_remove_qrst_matches_the_tier1_golden(record: str, golden: Any) -> None:
-    g = golden(f"stage6/qrst_unit__{record}")
-    fs = _scalar(g["fs"])
-    for lead in np.asarray(g["leads"]).ravel():
-        got, perc = Remove_QRST(
-            g[f"signal_{lead:02d}"], fs, np.asarray(g[f"FPT_{lead:02d}"], dtype=np.float64)
-        )
-        assert_close(got, g[f"sig_killed_{lead:02d}"].ravel(), what=f"{record} lead {lead}")
-        assert perc == _scalar(g[f"perc_{lead:02d}"])
+def _qrs(r_peaks: list[float], *, dq: float = 20.0) -> F64:
+    """A plain QRS table: onset/Q/R/S/offset evenly spaced ``dq`` samples around each R peak."""
+    return _fpt(
+        _3=[r - 2 * dq for r in r_peaks],
+        _4=[r - dq for r in r_peaks],
+        _5=list(r_peaks),
+        _6=[r + dq for r in r_peaks],
+        _7=[r + 2 * dq for r in r_peaks],
+    )
 
 
 # ================================================================ E27 -- the sqrt(2) ULP
@@ -135,13 +75,17 @@ def test_remove_qrst_matches_the_tier1_golden(record: str, golden: Any) -> None:
 def test_the_poincare_rotation_divides_by_sqrt2_and_does_not_multiply() -> None:
     """``(X-MU)*1/sqrt(2)*M`` parses left-to-right, so it DIVIDES. See E27.
 
-    This is a source-level assertion on purpose. The two spellings are algebraically
-    identical and differ by one ULP, so no unit test on a small input can tell them apart --
-    it takes 19 specific corpus records, which CI does not have. What CI *can* do is refuse
-    to let the division be rewritten as a multiplication.
-    """
-    import inspect
+    This is a source-level assertion on purpose. The two spellings are algebraically identical
+    and differ by one ULP, so **no unit test on any input can tell them apart** -- the ULP only
+    becomes decisive through the inclusive ``>=``/``<=`` at ``remove_qrst.py:122/124``, on data
+    with exactly the right marginal geometry. It took 19 specific corpus leads of 1849, and the
+    sweep that found them is gone (R3a). What CI can still do is refuse to let the division be
+    rewritten as a multiplication.
 
+    The measured count lives in ``register.toml`` (``[gate_c] e27_multiply_spelling``) so the
+    evidence for this guard survives as a recorded fact rather than as a deleted test. See
+    ``test_the_e27_measurement_is_recorded_rather_than_implied``.
+    """
     src = inspect.getsource(_shared.poincare_score)
     assert "/ np.sqrt(2.0)" in src, (
         "poincare_score no longer divides by sqrt(2). If this was a 'simplification' to "
@@ -151,192 +95,182 @@ def test_the_poincare_rotation_divides_by_sqrt2_and_does_not_multiply() -> None:
     assert "1 / np.sqrt" not in src and "1/np.sqrt" not in src
 
 
-@pytest.mark.slow
-@pytest.mark.skipif(not DEEP_RECORDS, reason="run `make goldens-deep`")
-def test_the_multiply_spelling_breaks_19_of_1849_records(monkeypatch: Any) -> None:
-    """The negative control for E27: sabotage the divide into a multiply and count.
+def test_the_e27_measurement_is_recorded_rather_than_implied() -> None:
+    """A guard that has never been shown to fail is decoration (E14).
 
-    A guard that has never been shown to fail is decoration (E14). This one fails, on
-    exactly 19 lead-records, and it is the only test in the suite that can see them.
+    The sabotage test that *did* show it failing needed all 1849 corpus leads, and the harness
+    that produced them died in R3a. Rather than let the source-grep above stand as an unbacked
+    assertion, the measurement it rests on is recorded in the register -- the same move
+    ``stale_rms_base`` made. If someone later decides the grep is paranoid, this is the number
+    they have to argue with.
     """
-    rot = np.array([[1.0, -1.0], [1.0, 1.0]])
+    assert register()["gate_c"]["e27_multiply_spelling"] == "19 of 1849"
 
-    def naive(x: Any, index: Any = slice(None)) -> Any:
-        return ((x - x[index].mean(axis=0)) * (1 / np.sqrt(2.0))) @ rot
 
-    monkeypatch.setattr(remove_qrst_mod, "poincare_score", naive)
+# ============================================ perc -- exact, and blind to everything else
 
-    wrong = []
-    for record in DEEP_RECORDS:
-        for g in _deep_leads(record, "P_Detection", "exit"):
-            fpt = np.asarray(g["FPT"], dtype=np.float64)
-            if fpt.shape[0] < 3:
-                continue
-            _, perc = Remove_QRST(g["filteredsignal"], _scalar(g["samplerate"]), fpt)
-            if perc != _scalar(g["ant"]):
-                wrong.append(f"{record}/lead{g['_lead']:02d}")
 
-    assert len(wrong) == 19, (
-        f"the multiply spelling now breaks {len(wrong)} lead-records, not 19. "
-        "The count is the evidence for E27 -- if it moved, re-measure and update the "
-        f"erratum rather than the number. First few: {wrong[:5]}"
+@pytest.mark.parametrize(
+    ("label", "r_peaks", "want"),
+    [
+        # Each of these `perc` values was banked from MATLAB for exactly this FPT. `perc` reads
+        # nothing but column 6 and the sample rate, so they are reproduced here bit-for-bit
+        # without the signal MATLAB used -- the values are MATLAB ground truth, not a
+        # freeze-from-Python.
+        ("even_800ms", [700.0, 1500.0, 2300.0, 3100.0], 0.602996254681648),
+        ("three_beat", [1500.0, 2300.0, 3100.0], 0.602996254681648),
+        (
+            "alternating",
+            [600.0, 1400.0, 1700.0, 2500.0, 2800.0, 3600.0, 3900.0, 4700.0],
+            0.32051282051282054,
+        ),
+    ],
+)
+def test_perc_reproduces_matlabs_banked_value_exactly(
+    label: str, r_peaks: list[float], want: float
+) -> None:
+    """``perc`` is a fiducial quantity, not a diagnostic -- ``p_detection.py:445`` places every
+    P-wave search window with it -- so it is asserted with ``==``, not at a tolerance.
+
+    Bit-exact, on a synthetic signal, against numbers MATLAB produced. That is only possible
+    because ``perc`` is computed before the blanking loop from the FPT alone (E28), which is
+    the same property the blindness test below turns into a warning.
+    """
+    _, perc = Remove_QRST(SIGNAL, FS, _qrs(r_peaks))
+    assert perc == want, f"{label}: perc drifted from MATLAB's banked value"
+
+
+def test_an_irregular_rhythm_drives_perc_through_the_poincare_fallback() -> None:
+    """``:118``'s fallback fires when under a third of the beats survive the Poincare filter.
+
+    An alternating 800/300 ms rhythm has enough RR variance that the two-pass filter rejects
+    almost everything, ``L2`` is recomputed from the selected beats' median, and ``perc``
+    lands at 0.32 instead of the clean rhythm's 0.60. Nearly half the template.
+    """
+    _, regular = Remove_QRST(SIGNAL, FS, _qrs([600.0 + 550.0 * i for i in range(8)]))
+    _, irregular = Remove_QRST(
+        SIGNAL, FS, _qrs([600.0, 1400.0, 1700.0, 2500.0, 2800.0, 3600.0, 3900.0, 4700.0])
+    )
+    assert irregular != regular
+    assert irregular < 0.5 < regular, "the fallback no longer moves perc across half a template"
+
+
+def test_perc_cannot_see_the_beat_loop() -> None:
+    """★ ``perc`` is computed before the loop, so it is blind to all three window branches.
+
+    Feed a signal of pure zeros -- which changes every blanked sample -- and ``perc`` does not
+    budge, because it reads only FPT column 6 and the sample rate. Which means the ``perc``
+    assertions above, exact as they are, constrain only the Poincare block: **the blanking
+    itself is gated by ``sig_killed`` and by nothing else.** E21, one stage later, in a
+    different function.
+
+    Asserted in both directions -- that ``perc`` held *and* that the signal genuinely moved --
+    because a blindness claim whose sabotage silently did nothing proves nothing.
+    """
+    fpt = _qrs([600.0 + 550.0 * i for i in range(8)])
+    killed_real, perc_real = Remove_QRST(SIGNAL, FS, fpt)
+    killed_zero, perc_zero = Remove_QRST(np.zeros_like(SIGNAL), FS, fpt)
+
+    assert perc_real == perc_zero, (
+        "`perc` changed when the SIGNAL changed. It is supposed to depend on the FPT and the "
+        "sample rate alone -- if that is no longer true, E28's blindness claim needs "
+        "re-measuring."
+    )
+    assert not np.allclose(killed_real, killed_zero), (
+        "the zeroed signal produced the same blanked output, so the sabotage did nothing and "
+        "the blindness above is vacuous"
     )
 
 
-# ====================================================== Remove_PQRS -- and what it hides
-#
-# Output 2 (`intervalSigmoid`) was banked for 1849 leads before this stage ever started.
-# Output 1 (`replaced_signal`) was banked for NONE of them -- T_Detection.m:65 returns it
-# into `signal` and :67/:72 overwrite it before the checkpoint. The two tests below are the
-# two independent ways to gate output 1, and the blindness test after them is why BOTH exist.
+# ==================================== Remove_PQRS -- and the output that hides the work
 
 
-@pytest.mark.slow
-@pytest.mark.skipif(not DEEP_RECORDS, reason="run `make goldens-deep`")
-@pytest.mark.parametrize("record", DEEP_RECORDS)
-def test_interval_sigmoid_matches_every_corpus_lead(record: str) -> None:
-    """Output 2, free, from the checkpoint T_Detection already dumps."""
-    for g in _deep_leads(record, "T_Detection", "exit"):
-        fpt = np.asarray(g["FPT"], dtype=np.float64)
-        _, isig = Remove_PQRS(g["signal_prefiltered"], _scalar(g["samplerate"]), fpt)
-        np.testing.assert_array_equal(
-            isig,
-            np.asarray(g["intervalSigmoid"], dtype=np.float64),
-            err_msg=f"{record} lead {g['_lead']}",
-        )
-
-
-@pytest.mark.slow
-@pytest.mark.skipif(not SWEEP_RECORDS, reason="run `make goldens` (stage6 sweep)")
-@pytest.mark.parametrize("record", SWEEP_RECORDS)
-def test_remove_pqrs_matches_the_stage6_sweep(record: str) -> None:
-    """Output 1, from the goldens this stage had to buy from MATLAB before the deadline."""
-    g = _load(SWEEP / f"{record}.npz")
-    fs = _scalar(g["fs"])
-    sig = np.asarray(g["signal"])
-    for k in range(1, int(_scalar(g["nleads"])) + 1):
-        if f"pqrs_replaced_{k:02d}" not in g:
-            continue
-        fpt = np.asarray(g[f"FPT_{k:02d}"], dtype=np.float64)
-        rs, isig = Remove_PQRS(sig[:, k - 1], fs, fpt)
-        assert_close(rs, g[f"pqrs_replaced_{k:02d}"].ravel(), what=f"{record} lead {k}")
-        np.testing.assert_array_equal(isig, np.asarray(g[f"pqrs_isig_{k:02d}"], np.float64))
-
-
-@pytest.mark.slow
-@pytest.mark.skipif(not DEEP_RECORDS, reason="run `make goldens-deep`")
-@pytest.mark.parametrize("record", DEEP_RECORDS[:24])
-def test_the_composition_gate_reproduces_t_detections_input(record: str) -> None:
-    """Gate the CLOBBERED output by composing it with the filters that clobbered it.
-
-    `T_Detection.m:65-72` is ``Remove_PQRS`` followed by ``ECG_High_Low_Filter(0.3, 20)``
-    and two ``ECG_Baseline_Removal`` passes -- and Stage 2 proved all of those exact. So
-    running our `replaced_signal` through them must land on the banked `signal`, and it
-    does. This gate needed no MATLAB and it catches things `intervalSigmoid` cannot.
-
-    Tolerance is `atol=1e-9`, not the project's 1e-12: a 20 Hz Butterworth run through
-    `filtfilt` amplifies the ~2e-16 floor of MATLAB's `exp`/`linspace` to ~3e-11. Documented
-    as a deviation in PARITY.md rather than waved through.
-    """
-    from ecgdeli._matlab.filtering import ECG_Baseline_Removal, ECG_High_Low_Filter
-
-    for g in _deep_leads(record, "T_Detection", "exit"):
-        fs = _scalar(g["samplerate"])
-        rs, _ = Remove_PQRS(g["signal_prefiltered"], fs, np.asarray(g["FPT"], dtype=np.float64))
-        s = np.ravel(ECG_High_Low_Filter(rs, fs, 0.3, 20, "B"))
-        _, bl = ECG_Baseline_Removal(s, fs, 750e-3, 0.75)
-        _, bl = ECG_Baseline_Removal(np.ravel(bl), fs, 2, 0.75)
-        np.testing.assert_allclose(
-            s - np.ravel(bl),
-            g["signal"].ravel(),
-            rtol=RTOL,
-            atol=1e-9,
-            err_msg=f"{record} lead {g['_lead']}",
-        )
-
-
-@pytest.mark.slow
-@pytest.mark.skipif(not DEEP_RECORDS, reason="run `make goldens-deep`")
-@pytest.mark.parametrize(
-    "sabotage",
-    ["sigmoid_span", "no_baseline"],
-)
+@pytest.mark.parametrize("sabotage", ["sigmoid_span", "no_baseline"])
 def test_interval_sigmoid_cannot_see_the_sigmoid_or_the_baseline(
-    sabotage: str, monkeypatch: Any, golden: Any
+    sabotage: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """★ The blindness that justifies the composition gate's existence.
+    """★ E28. Break the sigmoid span, or delete the baseline block entirely, and
+    ``intervalSigmoid`` -- the only ``Remove_PQRS`` output the deep sweep ever banked -- does
+    not move by one bit.
 
-    Break the sigmoid span, or delete the baseline block entirely, and `intervalSigmoid` --
-    the ONLY `Remove_PQRS` output the 9.4 GB deep sweep ever banked -- does not move by one
-    bit, on any record. A Stage-6 gate built on it alone would have passed both ports.
+    A Stage-6 gate built on it alone would have passed both broken ports. ``replaced_signal``,
+    the output that *does* constrain them, was banked for **no** corpus lead:
+    ``T_Detection.m:65`` returns it into ``signal`` and ``:67``/``:72`` overwrite it before the
+    checkpoint fires.
 
-    If this test ever fails because `intervalSigmoid` *did* move, that is good news and this
-    test now documents a falsehood: promote the sabotage into a real gate and fix E28.
+    Both directions are asserted -- that output 2 held, *and* that output 1 genuinely moved.
+    The corpus version of this test could only assert the first half; it had to trust that the
+    sabotage bit. Here that is checked, which makes this the stronger form of the same claim.
+
+    This is the one test in the file that needs a **real** lead rather than ``synth_ecg``.
+    ``synth_ecg``'s baseline is flat, so ``y1 == y2`` across every blanked window and the ramp
+    ``(y2 - y1) * c + y1`` collapses to a constant -- making the sigmoid's shape invisible and
+    the sabotage vacuous. It takes a genuine baseline offset across the window for the span to
+    matter at all.
     """
     import ecgdeli._matlab.processing.remove_pqrs as mod
 
+    lead, fs = real_ecg("ludb__data_1")
+    x: F64 = np.ascontiguousarray(lead[:, 0])
+    fpt = _qrs([700.0, 1500.0, 2300.0, 3100.0])
+    base_rs, base_isig = Remove_PQRS(x, fs, fpt)
+
     if sabotage == "sigmoid_span":
-        monkeypatch.setattr(mod, "_SIGMOID_SPAN", 7.0)
+        monkeypatch.setattr(mod, "_SIGMOID_SPAN", 7.0)  # Remove_QRS_single's span, not this one's
     else:
         monkeypatch.setattr(
             mod, "ECG_Baseline_Removal", lambda s, fs, w, o: (s, np.zeros_like(np.ravel(s)))
         )
+    broke_rs, broke_isig = Remove_PQRS(x, fs, fpt)
 
-    moved = 0
-    for record in DEEP_RECORDS[:24]:
-        for g in _deep_leads(record, "T_Detection", "exit"):
-            fpt = np.asarray(g["FPT"], dtype=np.float64)
-            _, isig = Remove_PQRS(g["signal_prefiltered"], _scalar(g["samplerate"]), fpt)
-            if not np.array_equal(isig, np.asarray(g["intervalSigmoid"], np.float64)):
-                moved += 1
-
-    assert moved == 0, (
-        f"`intervalSigmoid` moved on {moved} leads under the {sabotage!r} sabotage. That "
-        "contradicts E28 -- it means output 2 DOES constrain the sigmoid/baseline after "
-        "all. Re-measure, and move this sabotage into a real gate."
+    np.testing.assert_array_equal(
+        broke_isig,
+        base_isig,
+        err_msg=(
+            f"`intervalSigmoid` moved under the {sabotage!r} sabotage. That contradicts E28 -- "
+            "it means output 2 DOES constrain the sigmoid/baseline after all. Re-measure, and "
+            "promote this sabotage into a real gate."
+        ),
+    )
+    assert not np.allclose(broke_rs, base_rs), (
+        f"the {sabotage!r} sabotage did not move `replaced_signal` either, so this test "
+        "demonstrates nothing. Check the monkeypatch still bites."
     )
 
 
-def test_the_loop_reads_the_already_modified_signal(golden: Any) -> None:
-    """`Remove_PQRS.m:88-89` anchors each ramp on ``replaced_signal``, mid-mutation.
+def test_the_loop_reads_the_already_modified_signal() -> None:
+    """``Remove_PQRS.m:88-89`` anchors each ramp on ``replaced_signal``, mid-mutation.
 
-    Vectorise the loop -- read the anchors from the untouched input instead -- and beats
-    whose windows overlap their predecessor's silently change. Assert the difference is
-    real, so the "obvious" rewrite cannot land quietly.
+    Vectorise the loop -- read the anchors from the untouched input instead -- and beats whose
+    windows overlap their predecessor's silently change. Assert the difference is real, so the
+    "obvious" rewrite cannot land quietly.
+
+    The FPT's blanking windows OVERLAP. At 1 kHz with RR = 100 ms, each beat's window is
+    ``[R - round(RR/3), R + (S - R + 50)] = [R - 33, R + 70]``, while the next one starts at
+    ``R + 100 - 33 = R + 67`` -- four samples inside its predecessor's ramp. The next beat's
+    ``y1`` anchor averages the first ``n1 = 10`` samples of its window, so four of the ten are
+    samples the previous beat already overwrote. That is the order-dependence.
+
+    A 100 ms RR is 600 bpm and is exactly the kind of table ``Check_Small_RR`` exists to prune
+    -- which is why a table that has NOT been through it can look like this, and why the three
+    ``Remove_*`` functions, which are public and take an FPT from anywhere, can see one.
     """
-    g = golden("stage6/synth__pqrs__s_zero")
-    fs = _scalar(g["fs"])
-    sig = np.asarray(g["signal"]).ravel()
-
-    # An FPT whose blanking windows OVERLAP. At 1 kHz with RR = 100 ms, each beat's window
-    # is [R - round(RR/3), R + (S - R + 50)] = [R - 33, R + 70], while the next one starts at
-    # R + 100 - 33 = R + 67 -- four samples inside its predecessor's ramp. The next beat's
-    # `y1` anchor averages the first n1 = 10 samples of its window, so four of the ten are
-    # samples the previous beat already overwrote. That is the order-dependence.
-    #
-    # A 100 ms RR is 600 bpm and is exactly the kind of table `Check_Small_RR` exists to
-    # prune -- which is why a table that has NOT been through it can look like this, and why
-    # the three Remove_* functions, which are public and take an FPT from anywhere, can see
-    # one.
-    tight = np.zeros((4, 13))
-    tight[:, 5] = [700, 800, 900, 1000]
-    tight[:, 6] = tight[:, 5] + 20
-
-    ours, _ = Remove_PQRS(sig, fs, tight)
-
-    # The vectorised spelling: anchors read from the ORIGINAL signal.
     from ecgdeli._matlab.filtering import ECG_Baseline_Removal
     from ecgdeli.compat import mround
 
-    _, bl = ECG_Baseline_Removal(sig, fs, 750e-3, 0.75)
-    _, bl = ECG_Baseline_Removal(np.ravel(bl), fs, 2, 0.75)
-    base = sig - np.ravel(bl)
+    tight = _fpt(_5=[700.0, 800.0, 900.0, 1000.0], _6=[720.0, 820.0, 920.0, 1020.0])
+    ours, _ = Remove_PQRS(SIGNAL, FS, tight)
+
+    # The vectorised spelling: anchors read from the ORIGINAL signal.
+    _, bl = ECG_Baseline_Removal(SIGNAL, FS, 750e-3, 0.75)
+    _, bl = ECG_Baseline_Removal(np.ravel(bl), FS, 2, 0.75)
+    base = SIGNAL - np.ravel(bl)
     naive = base.copy()
     for i in range(4):
         r_pk = int(tight[i, 5])
         left = int(mround(r_pk / 3)) if i == 0 else int(mround((r_pk - tight[i - 1, 5]) / 3))
-        right = int(mround(tight[i, 6] - tight[i, 5] + 50e-3 * fs))
-        n1 = int(np.ceil(fs * 10e-3))
+        right = int(mround(tight[i, 6] - tight[i, 5] + 50e-3 * FS))
+        n1 = int(np.ceil(FS * 10e-3))
         c = 1.0 / (1.0 + np.exp(-np.linspace(-6, 6, left + right + 1)))
         w = base[r_pk - left - 1 : r_pk + right]  # <- from `base`, not from `naive`
         y1, y2 = float(w[:n1].mean()), float(w[w.size - n1 :].mean())
@@ -349,268 +283,197 @@ def test_the_loop_reads_the_already_modified_signal(golden: Any) -> None:
     )
 
 
-# ===================================================== Remove_QRS_single -- and B7b
-#
-# This function had ZERO ground truth before Stage 6: no caller, hence no checkpoint, hence
-# nothing in the deep tree. Everything below is gated on goldens bought from MATLAB in this
-# stage, and its third output had never been observed by anything at all.
+# ==================================================== the four branches no record reaches
 
 
-@pytest.mark.slow
-@pytest.mark.skipif(not SWEEP_RECORDS, reason="run `make goldens` (stage6 sweep)")
-@pytest.mark.parametrize("record", SWEEP_RECORDS)
-def test_remove_qrs_single_matches_the_stage6_sweep(record: str) -> None:
-    g = _load(SWEEP / f"{record}.npz")
-    fs = _scalar(g["fs"])
-    sig = np.asarray(g["signal"])
-    for k in range(1, int(_scalar(g["nleads"])) + 1):
-        if f"single_replaced_{k:02d}" not in g:
-            continue
-        fpt = np.asarray(g[f"FPT_{k:02d}"], dtype=np.float64)
-        rs, isig, insig = Remove_QRS_single(sig[:, k - 1], fs, fpt)
-        assert_close(rs, g[f"single_replaced_{k:02d}"].ravel(), what=f"{record} lead {k}")
-        np.testing.assert_array_equal(isig, np.asarray(g[f"single_isig_{k:02d}"], np.float64))
-        # NaN is a SENTINEL in the third output (:107-108, the right-clip arm), not a
-        # number -- so it is compared structurally, with equal_nan.
-        want = np.asarray(g[f"single_insig_{k:02d}"], dtype=np.float64)
-        assert np.array_equal(insig, want, equal_nan=True), f"{record} lead {k}"
+def test_the_left_clips_and_the_short_arms_are_reachable_only_synthetically() -> None:
+    """★ Name the branches no record reaches, and prove these inputs reach them.
 
-
-@pytest.mark.slow
-@pytest.mark.skipif(not SWEEP_RECORDS, reason="run `make goldens` (stage6 sweep)")
-def test_interval_not_sigmoid_carries_nan_in_the_right_clip_branch() -> None:
-    """`:107-108` writes ``[NaN, NaN]``. It happens 85 times in the whole corpus.
-
-    Which is to say: this arm of an output that nothing has ever consumed is exercised on
-    0.3% of leads. Pin the count, so it cannot quietly become zero.
-    """
-    n_nan = 0
-    for record in SWEEP_RECORDS:
-        g = _load(SWEEP / f"{record}.npz")
-        for k in range(1, int(_scalar(g["nleads"])) + 1):
-            key = f"single_insig_{k:02d}"
-            if key in g:
-                n_nan += int(np.isnan(np.asarray(g[key])[:, 0]).sum())
-    assert n_nan == 85, f"expected 85 NaN rows across the corpus, found {n_nan}"
-
-
-@pytest.mark.parametrize("door", ["r_zero", "nonmonotone_last"])
-def test_b7b_throws_on_both_doors(door: str, golden: Any) -> None:
-    """PARITY(B7b). `:99` reads ``FPT(i+1,6)`` unguarded; branch 3 at `:117` guards it.
-
-    E4 corrected the register once (a single-beat FPT does NOT throw; it needs the R == 0
-    sentinel) and stopped one door short. There is a second: for i > 1, ``Remove_L`` is the
-    PREVIOUS beat's ``R - QRSon``, so a 0 in column **4** plus a backwards step in the R
-    column reaches `:99` with no sentinel in column 6 anywhere. Both measured; both throw.
-    """
-    g = golden("stage6/b7b")
-    assert bool(np.asarray(g[f"{door}__threw"]).ravel()[0]), "MATLAB did not throw"
-    want_id = str(np.asarray(g[f"{door}__identifier"]).ravel()[0])
-    want_line = int(np.asarray(g[f"{door}__stack_line"]).ravel()[0])
-    assert want_line == 99, "the golden says the throw moved; re-read Remove_QRS_single.m"
-
-    with pytest.raises(MatlabIndexError) as exc:
-        Remove_QRS_single(
-            np.asarray(g["signal"]).ravel(),
-            _scalar(g["fs"]),
-            np.asarray(g[f"{door}__FPT"], dtype=np.float64),
-        )
-    assert exc.value.identifier == want_id
-
-
-def test_b7b_does_not_throw_on_a_real_single_beat(golden: Any) -> None:
-    """E4's negative control, and the reason it matters.
-
-    The register originally said `:99` "throws on a single-beat FPT". It does not. A test
-    written against that claim would have asserted a throw, seen a clean return, and been
-    "fixed" by weakening the assertion -- hiding the real branch for good. So assert the
-    clean return explicitly.
-    """
-    g = golden("stage6/b7b")
-    assert not bool(np.asarray(g["real_beat__threw"]).ravel()[0])
-    rs, isig, _insig = Remove_QRS_single(
-        np.asarray(g["signal"]).ravel(),
-        _scalar(g["fs"]),
-        np.asarray(g["real_beat__FPT"], dtype=np.float64),
-    )
-    assert rs.size == np.asarray(g["signal"]).size
-    assert isig.shape == (1, 2)
-
-
-@pytest.mark.parametrize("door", ["r_zero", "nonmonotone_last"])
-def test_b7b_fixed_borrows_the_guard_branch_3_already_has(door: str, golden: Any) -> None:
-    """The fix is not an invention: `:117` is the specification, twelve lines below.
-
-    Contrast B29/B32, where a "fix" would have required inventing behaviour the author
-    never wrote. Here the sibling branch already says exactly what to do on the last row.
-    """
-    g = golden("stage6/b7b")
-    fpt = np.asarray(g[f"{door}__FPT"], dtype=np.float64)
-    sig = np.asarray(g["signal"]).ravel()
-
-    with fidelity("fixed"):
-        _, _, insig = Remove_QRS_single(sig, _scalar(g["fs"]), fpt)
-
-    # Branch 3's else-arm writes size(replaced_signal,1) -- the end of the record.
-    assert insig[-1, 1] == sig.size
-
-
-# ==================================================== the four unreachable branches
-#
-# 0 of 28,574 corpus beat-iterations reach any of these. The synthetic fixtures are the
-# only thing in existence that does, and the test below asserts precisely that.
-
-
-@pytest.mark.parametrize("case", SYNTH)
-def test_the_synthetic_fixtures_match(case: str, golden: Any) -> None:
-    g = golden(f"stage6/synth__{case}")
-    fs = _scalar(g["fs"])
-    sig = np.asarray(g["signal"])
-    fpt = np.asarray(g["FPT"], dtype=np.float64)
-    # A row-vector fixture must stay 2-D or the orientation -- which is the whole point of
-    # it -- is lost on the way in.
-    x = sig if sig.ndim == 2 and sig.shape[0] == 1 else sig.ravel()
-
-    for name, fn, nout in (
-        ("pqrs", Remove_PQRS, 2),
-        ("qrst", Remove_QRST, 2),
-        ("single", Remove_QRS_single, 3),
-    ):
-        if bool(np.asarray(g[f"{name}__threw"]).ravel()[0]):
-            want_id = str(np.asarray(g[f"{name}__identifier"]).ravel()[0])
-            with pytest.raises((MatlabError, ValueError)) as exc:
-                fn(x, fs, fpt)
-            if isinstance(exc.value, MatlabError):
-                assert exc.value.identifier == want_id, f"{case}/{name}"
-            continue
-
-        got = fn(x, fs, fpt)
-        for j in range(nout):
-            want = np.asarray(g[f"{name}__out{j + 1}"], dtype=np.float64)
-            actual = np.asarray(got[j], dtype=np.float64)
-            if j == 0 and np.asarray(g[f"{name}__out1"]).dtype == np.float32:
-                # DEVIATION (see PARITY, B40). `Remove_QRST` is the one sibling with no
-                # `isa(signal,'double')` cast, so a `single` input is blanked in single
-                # precision -- and MATLAB's mixed-precision rule (`single op double` is
-                # single) cannot be reproduced bit-for-bit by NumPy, whose rule is the
-                # opposite. Demoting the ramp up front, which is MATLAB's *documented*
-                # behaviour, gets within one float32 ULP on 8% of the blanked samples and no
-                # operand ordering tried does better. The path is unreachable from ECGdeli
-                # itself -- `P_Detection.m:93-95` only goes single if the CALLER passed a
-                # single signal -- so this is asserted at float32 resolution rather than the
-                # project's 1e-12, and the deviation is logged rather than hidden.
-                np.testing.assert_allclose(
-                    actual.ravel(),
-                    want.ravel(),
-                    rtol=1e-6,
-                    atol=1e-7,
-                    err_msg=f"{case}/{name}/out1 (single-precision path)",
-                )
-            elif j == 0:
-                assert_close(actual.ravel(), want.ravel(), what=f"{case}/{name}/out1")
-            elif actual.ndim == 0 or actual.size == 1:
-                assert float(actual) == float(want.ravel()[0]), f"{case}/{name}/out{j + 1}"
-            else:
-                assert np.array_equal(actual, want, equal_nan=True), f"{case}/{name}"
-
-
-def test_the_synthetic_fixtures_are_the_only_thing_that_reaches_four_branches(
-    golden: Any,
-) -> None:
-    """★ Name the branches no record reaches, and prove the fixtures reach them.
-
-    Measured over all 1849 corpus leads / 28,574 beat-iterations:
+    Measured over all 1849 corpus leads / 28,574 beat-iterations before the sweep was retired:
 
     ======================================  =====
     branch                                  corpus
     ======================================  =====
-    ``Remove_PQRS`` left-clip (`:86`)           0
+    ``Remove_PQRS`` left-clip (`:110-119`)      0
     ``Remove_PQRS`` S == 0, the 80 ms arm       0
-    ``Remove_QRS_single`` left-clip (`:91`)     0
-    B7b's throw (`:99`)                         0
+    ``Remove_QRS_single`` left-clip (`:97`)     0
+    B7b's throw (`:108-112`)                    0
     ======================================  =====
 
-    A corpus sweep cannot see any of them, however large it gets. That is E17's lesson said
-    a fourth time, so this test says it out loud rather than leaving it to a comment.
+    A corpus sweep cannot see any of them, however large it gets -- they need an FPT no
+    detector would ever emit. That is E17's lesson said a fourth time, so this says it out loud
+    rather than leaving it to a comment.
     """
-    # left-clip writes intervalSigmoid[i,0] == 1 -- the only branch that can.
-    g = golden("stage6/synth__pqrs__left_clip")
-    _, isig = Remove_PQRS(
-        np.asarray(g["signal"]).ravel(),
-        _scalar(g["fs"]),
-        np.asarray(g["FPT"], dtype=np.float64),
+    # Left clip: beat 1 carries the R == 0 sentinel, so `R - Remove_L < 1`. It writes
+    # intervalSigmoid[i,0] == 1 -- the only branch that can.
+    left_clip = _fpt(
+        _3=[0, 1460, 2260, 3060],
+        _4=[0, 1480, 2280, 3080],
+        _5=[0, 1500, 2300, 3100],
+        _6=[40, 1520, 2320, 3120],
+        _7=[0, 1540, 2340, 3140],
     )
-    assert (isig[:, 0] == 1).sum() == 1, "pqrs__left_clip no longer reaches the left clip"
+    _, isig = Remove_PQRS(SIGNAL, FS, left_clip)
+    assert (isig[:, 0] == 1).sum() == 1, "Remove_PQRS no longer reaches the left clip"
 
-    # The 80 ms arm: Remove_R == round(80e-3*fs) exactly, rather than a per-beat S - R.
-    g = golden("stage6/synth__pqrs__s_zero")
-    fpt = np.asarray(g["FPT"], dtype=np.float64)
-    _, isig = Remove_PQRS(np.asarray(g["signal"]).ravel(), _scalar(g["fs"]), fpt)
-    assert np.all(fpt[:, 6] == 0), "the fixture no longer carries the S sentinel"
-    assert np.all(isig[:, 1] - fpt[:, 5] == 80), "the 80 ms arm was not taken"
-
-    # Remove_QRS_single's left clip, on a NON-last row, so it does not throw.
-    g = golden("stage6/synth__qrs_single__left_clip")
-    _, isig, _ = Remove_QRS_single(
-        np.asarray(g["signal"]).ravel(),
-        _scalar(g["fs"]),
-        np.asarray(g["FPT"], dtype=np.float64),
+    # The 80 ms arm: with no S peak, Remove_R is round(80e-3*fs) exactly, rather than a
+    # per-beat S - R.
+    s_zero = _fpt(
+        _3=[660, 1460, 2260, 3060],
+        _4=[680, 1480, 2280, 3080],
+        _5=[700, 1500, 2300, 3100],
+        _7=[740, 1540, 2340, 3140],
     )
-    assert isig[1, 0] == 1, "qrs_single__left_clip no longer reaches the left clip"
+    assert np.all(s_zero[:, 6] == 0), "the input no longer carries the S sentinel"
+    _, isig = Remove_PQRS(SIGNAL, FS, s_zero)
+    assert np.all(isig[:, 1] - s_zero[:, 5] == 80), "the 80 ms arm was not taken"
+
+    # Remove_QRS_single's left clip, on a NON-last row so it does not throw (see B7b). Beat 2's
+    # Remove_L is the PREVIOUS beat's R - QRSon = 1000 - 0, which swamps its own R of 900.
+    single_left = _fpt(
+        _3=[0, 860, 1960],
+        _4=[980, 880, 1980],
+        _5=[1000, 900, 2000],
+        _6=[1020, 920, 2020],
+        _7=[1040, 940, 2040],
+    )
+    _, isig, _ = Remove_QRS_single(SIGNAL, FS, single_left)
+    assert isig[1, 0] == 1, "Remove_QRS_single no longer reaches the left clip"
 
     # And the 60 ms arm, which is NOT the 80 ms one -- the difference the twins hide.
-    g = golden("stage6/synth__qrs_single__s_zero")
-    fpt = np.asarray(g["FPT"], dtype=np.float64)
-    _, isig, _ = Remove_QRS_single(np.asarray(g["signal"]).ravel(), _scalar(g["fs"]), fpt)
-    assert np.all(isig[:, 1] - fpt[:, 5] == 60), "the 60 ms arm was not taken"
+    _, isig, _ = Remove_QRS_single(SIGNAL, FS, s_zero)
+    assert np.all(isig[:, 1] - s_zero[:, 5] == 60), "the 60 ms arm was not taken"
 
 
-# ============================================================ B39/B40/B41 and blindness
+def test_the_twins_sigmoid_spans_are_not_interchangeable() -> None:
+    """The one-line difference the two near-identical functions hide from a reader.
+
+    ``Remove_PQRS`` evaluates its sigmoid on [-6, 6]; ``Remove_QRS_single`` on [-7, 7]. Nothing
+    in either source says why, and a factoring that fused the two would have to pick one.
+    Pinned as a constant so the fusion cannot happen silently.
+    """
+    import ecgdeli._matlab.processing.remove_pqrs as pqrs_mod
+    import ecgdeli._matlab.processing.remove_qrs_single as single_mod
+    import ecgdeli._matlab.processing.remove_qrst as qrst_mod
+
+    assert pqrs_mod._SIGMOID_SPAN == 6.0
+    assert qrst_mod._SIGMOID_SPAN == 6.0
+    assert single_mod._SIGMOID_SPAN == 7.0, (
+        "Remove_QRS_single's span is no longer 7 -- if the twins were factored together, one "
+        "of them now blanks with the other's ramp"
+    )
 
 
-def test_remove_qrst_throws_on_fewer_than_three_beats(golden: Any) -> None:
-    """PARITY(B41). `:57` builds an empty Poincare plot; `:60` then indexes its 2nd column.
+# ============================================================== B7b -- the unguarded read
 
-    A live crash path, not a curiosity: `P_Detection.m:98` calls `Remove_QRST` with no
+
+@pytest.mark.parametrize("door", ["r_zero", "nonmonotone_last"])
+def test_b7b_throws_on_both_doors(door: str) -> None:
+    """PARITY(B7b). ``:107`` reads ``FPT(i+1,6)`` unguarded; branch 3 at ``:137`` guards it.
+
+    E4 corrected the register once (a single-beat FPT does NOT throw; it needs the R == 0
+    sentinel) and stopped one door short. There is a second: for i > 1, ``Remove_L`` is the
+    PREVIOUS beat's ``R - QRSon``, so a 0 in column **4** plus a backwards step in the R column
+    reaches the left clip on the last row with no sentinel in column 6 anywhere. Both throw.
+    """
+    doors = {
+        "r_zero": np.zeros((1, 13)),
+        "nonmonotone_last": _fpt(
+            _3=[960, 0, 1460],
+            _4=[980, 1980, 1480],
+            _5=[1000, 2000, 1500],
+            _6=[1020, 2020, 1520],
+            _7=[1040, 2040, 1540],
+        ),
+    }
+    with fidelity("matlab"), pytest.raises(MatlabIndexError) as exc:
+        Remove_QRS_single(SIGNAL, FS, doors[door])
+    assert exc.value.identifier == "MATLAB:badsubscript"
+    assert isinstance(exc.value, IndexError), "callers who only want IndexError must get it"
+
+
+def test_b7b_does_not_throw_on_a_real_single_beat() -> None:
+    """E4's negative control, and the reason it matters.
+
+    The register originally said the left clip "throws on a single-beat FPT". It does not -- it
+    needs the R == 0 sentinel to *reach* the clip at all. A test written against the wrong
+    claim would have asserted a throw, seen a clean return, and been "fixed" by weakening the
+    assertion -- hiding the real branch for good. So assert the clean return explicitly.
+    """
+    real_beat = _fpt(_3=[417], _4=[437], _5=[457], _6=[477], _7=[497])
+    rs, isig, _insig = Remove_QRS_single(SIGNAL, FS, real_beat)
+    assert rs.size == SIGNAL.size
+    assert isig.shape == (1, 2)
+
+
+@pytest.mark.parametrize("door", ["r_zero", "nonmonotone_last"])
+def test_b7b_fixed_borrows_the_guard_branch_3_already_has(door: str) -> None:
+    """The fix is not an invention: ``:137`` is the specification, thirty lines below.
+
+    Contrast B29/B32, where a "fix" would have required inventing behaviour the author never
+    wrote. Here the sibling branch already says exactly what to do on the last row -- write
+    ``size(replaced_signal,1)``, the end of the record.
+    """
+    doors = {
+        "r_zero": np.zeros((1, 13)),
+        "nonmonotone_last": _fpt(
+            _3=[960, 0, 1460],
+            _4=[980, 1980, 1480],
+            _5=[1000, 2000, 1500],
+            _6=[1020, 2020, 1520],
+            _7=[1040, 2040, 1540],
+        ),
+    }
+    with fidelity("fixed"):
+        _, _, insig = Remove_QRS_single(SIGNAL, FS, doors[door])
+    assert insig[-1, 1] == SIGNAL.size
+
+
+# ========================================================== B38/B40/B41 -- the edge doors
+
+
+def test_remove_qrst_throws_on_fewer_than_three_beats() -> None:
+    """PARITY(B41). ``:88`` builds an empty Poincare plot; ``:93`` then indexes its 2nd column.
+
+    A live crash path, not a curiosity: ``p_detection.py:305`` calls ``Remove_QRST`` with no
     guard, so any lead where QRS_Detection finds two beats or fewer takes P detection down
     with it.
     """
-    for case in ("qrst__one_beat", "qrst__two_beat"):
-        g = golden(f"stage6/synth__{case}")
-        assert bool(np.asarray(g["qrst__threw"]).ravel()[0])
+    for n_beats in (1, 2):
+        fpt = _qrs([1500.0 + 800.0 * i for i in range(n_beats)])
         with pytest.raises(MatlabIndexError) as exc:
-            Remove_QRST(
-                np.asarray(g["signal"]).ravel(),
-                _scalar(g["fs"]),
-                np.asarray(g["FPT"], dtype=np.float64),
-            )
-        assert exc.value.identifier == "MATLAB:badsubscript"
+            Remove_QRST(SIGNAL, FS, fpt)
+        assert exc.value.identifier == "MATLAB:badsubscript", f"{n_beats} beat(s)"
 
     # Three beats is the minimum that survives.
-    g = golden("stage6/synth__qrst__three_beat")
-    assert not bool(np.asarray(g["qrst__threw"]).ravel()[0])
+    got, _perc = Remove_QRST(SIGNAL, FS, _qrs([1500.0, 2300.0, 3100.0]))
+    assert got.size == SIGNAL.size
 
 
-def test_b38_a_row_vector_corrupts_interval_sigmoid_in_the_only_sibling_that_survives(
-    golden: Any,
-) -> None:
-    """PARITY(B38). The same defect, two completely different symptoms.
+def test_a_row_vector_corrupts_interval_sigmoid_in_the_only_sibling_that_survives() -> None:
+    """PARITY(B38). The same defect, three completely different symptoms.
 
-    All three functions write ``size(replaced_signal,1)`` as the right-clip interval end,
-    and all three accept a row vector. But `Remove_PQRS` dies in its own baseline block
-    (`pchip` wants two points along dim 1 and gets one) and `Remove_QRST` dies writing its
-    first window -- so only `Remove_QRS_single`, the one whose baseline block is COMMENTED
-    OUT, lives long enough to show the bug: it writes an interval that ends at sample **1**,
+    All three functions write ``size(replaced_signal,1)`` as the right-clip interval end, and
+    all three accept a row vector. But ``Remove_PQRS`` dies in its own baseline block (``pchip``
+    wants two points along dim 1 and gets one) and ``Remove_QRST`` dies writing its first
+    window -- so only ``Remove_QRS_single``, the one whose baseline block is COMMENTED OUT,
+    lives long enough to show the bug: it writes an interval that ends at sample **1**,
     thousands of samples before it starts.
     """
-    g = golden("stage6/synth__qrs_single__row_vector")
-    row = np.asarray(g["signal"])
-    assert row.ndim == 2 and row.shape[0] == 1, "the fixture lost its row orientation"
+    last = float(SIGNAL.size - 30)  # far enough right to land the final beat in the clip arm
+    fpt = _fpt(
+        _3=[660, 1460, 2260, last - 40],
+        _4=[680, 1480, 2280, last - 20],
+        _5=[700, 1500, 2300, last],
+        _6=[720, 1520, 2320, last + 20],
+        _7=[740, 1540, 2340, last + 40],
+    )
+    row = SIGNAL[None, :]
+    assert row.ndim == 2 and row.shape[0] == 1
 
-    _, isig, _ = Remove_QRS_single(row, _scalar(g["fs"]), np.asarray(g["FPT"], np.float64))
+    _, isig, _ = Remove_QRS_single(row, FS, fpt)
     assert isig[-1, 1] == 1.0, "B38 no longer reproduces: the interval end is not 1"
     assert isig[-1, 0] > isig[-1, 1], "the interval should end before it starts"
-    np.testing.assert_array_equal(isig, np.asarray(g["single__out2"], dtype=np.float64))
 
     # And the two siblings throw instead, each in its own way.
     for fn, ident in (
@@ -618,37 +481,94 @@ def test_b38_a_row_vector_corrupts_interval_sigmoid_in_the_only_sibling_that_sur
         (Remove_QRST, "MATLAB:subsassigndimmismatch"),
     ):
         with pytest.raises(MatlabError) as exc:
-            fn(row, _scalar(g["fs"]), np.asarray(g["FPT"], np.float64))
+            fn(row, FS, fpt)
         assert exc.value.identifier == ident
 
 
-@pytest.mark.slow
-@pytest.mark.skipif(not DEEP_RECORDS, reason="run `make goldens-deep`")
-def test_perc_cannot_see_the_beat_loop(monkeypatch: Any) -> None:
-    """★ `perc` is computed before the loop, so it is blind to all three window branches.
+def test_the_right_clip_leaves_the_third_output_nan() -> None:
+    """``:125-126``. The right clip is the only branch that leaves ``intervalNotSigmoid`` NaN --
+    there is no "next" interval to describe -- and NaN is a **sentinel** there, not a number.
 
-    Sabotage the right-clip test into reading THIS beat's R peak instead of the next one --
-    a one-token change that moves 109 beat-iterations -- and `perc` does not budge. Which
-    means `test_perc_is_bit_exact_on_every_corpus_lead`, strong as it is, constrains only
-    the Poincare block: the blanking itself is gated by `replaced_signal` and by nothing
-    else. E21, one stage later, in a different function.
+    Across the retired corpus this arm fired 85 times in 1849 leads (0.3%), on an output
+    nothing has ever consumed. The count is recorded in the register; the branch is pinned
+    here, which is the part that can still be checked.
     """
-    g = _deep_leads(DEEP_RECORDS[0], "P_Detection", "exit")
-    assert g, "no leads"
+    last = float(SIGNAL.size - 30)
+    fpt = _fpt(
+        _3=[660, 1460, 2260, last - 40],
+        _4=[680, 1480, 2280, last - 20],
+        _5=[700, 1500, 2300, last],
+        _6=[720, 1520, 2320, last + 20],
+        _7=[740, 1540, 2340, last + 40],
+    )
+    _, isig, insig = Remove_QRS_single(SIGNAL, FS, fpt)
 
-    # `perc` depends only on FPT column 6 and the sample rate -- prove it by feeding a
-    # signal of pure zeros, which makes every window write a flat ramp and cannot possibly
-    # change the template length.
-    for lead in g[:2]:
-        fpt = np.asarray(lead["FPT"], dtype=np.float64)
-        if fpt.shape[0] < 3:
-            continue
-        fs = _scalar(lead["samplerate"])
-        sig = lead["filteredsignal"].ravel()
-        _, perc_real = Remove_QRST(sig, fs, fpt)
-        _, perc_zero = Remove_QRST(np.zeros_like(sig), fs, fpt)
-        assert perc_real == perc_zero, (
-            "`perc` changed when the SIGNAL changed. It is supposed to depend on the FPT "
-            "and the sample rate alone -- if that is no longer true, the blindness claim "
-            "in E28 needs re-measuring."
-        )
+    assert np.isnan(insig[-1]).all(), "the right clip no longer writes the [NaN, NaN] sentinel"
+    assert isig[-1, 1] == SIGNAL.size, "a column vector's clip must end at the last sample"
+    assert not np.isnan(insig[:-1]).any(), "only the clipped beat may carry the sentinel"
+
+
+def test_the_single_precision_path_stays_in_single_precision() -> None:
+    """PARITY(B40). ``Remove_QRST`` is the one sibling with no ``isa(signal,'double')`` cast, so
+    a ``single`` input is blanked in single precision throughout.
+
+    What is checkable here is that the path is real: the dtype propagates, and the result is
+    **not** the float64 answer rounded down. What is *not* checkable is the quantitative claim
+    -- that demoting ``c`` up front lands within one float32 ULP of MATLAB on 8% of the blanked
+    samples, and that no operand ordering tried does better. MATLAB's mixed-precision rule
+    (``single op double`` -> single) is the opposite of NumPy's, so there is no Python-side
+    reference to compare against; only a MATLAB float32 golden could settle it, and that is
+    gone. The measurement is recorded in the register instead.
+    """
+    fpt = _qrs([700.0, 1500.0, 2300.0, 3100.0])
+    out32, _ = Remove_QRST(SIGNAL.astype(np.float32), FS, fpt)
+    out64, _ = Remove_QRST(SIGNAL.astype(np.float64), FS, fpt)
+
+    assert out32.dtype == np.float32, "the single-precision input was silently promoted"
+    assert not np.array_equal(out32, out64.astype(np.float32)), (
+        "blanking in single precision now gives exactly the float64 answer rounded down, so "
+        "B40's demotion is a no-op and the deviation note is stale"
+    )
+    # ...but the two agree to float32 resolution, which is what makes the path a precision
+    # quirk rather than a different algorithm.
+    np.testing.assert_allclose(out32.astype(np.float64), out64, rtol=1e-6, atol=1e-7)
+
+
+def test_a_matrix_is_rejected_by_both_siblings_that_check() -> None:
+    """``remove_pqrs.py:55`` / ``remove_qrs_single.py:50``: a clean Python ``ValueError``, not a
+    MATLAB throw -- MATLAB's own ``isvector`` guard, transliterated. ``Remove_QRST`` has no such
+    check, which is the other half of B38.
+    """
+    fpt = _qrs([700.0, 1500.0, 2300.0, 3100.0])
+    for fn in (Remove_PQRS, Remove_QRS_single):
+        with pytest.raises(ValueError, match="must be a vector"):
+            fn(np.zeros((100, 3)), FS, fpt)
+
+
+# ================================== Remove_QRS_single -- what no longer has ground truth
+
+
+def test_remove_qrs_single_arithmetic_is_recorded_as_uncovered() -> None:
+    """★ The honest note. ``Remove_QRS_single``'s sample values are gated by **nothing**.
+
+    The function has no caller anywhere in ``src/`` -- it is upstream dead code, ported anyway
+    -- so ``test_regression``'s oracle cannot reach it, not even indirectly. The only numeric
+    parity gate it ever had was the Stage-6 MATLAB sweep, and R3a retired the harness that
+    produced it. Its third output had no ground truth at all before Stage 6 and has none now.
+
+    Everything above pins its *geometry* -- which branch fires, which index is written, which
+    exception is raised. Nothing pins its *arithmetic*: the [-7, 7] span, the R/6 first-beat
+    ``Remove_L``, the 60 ms arm, the ``mmedian(S-R)`` else-arm. A change there would be caught
+    by no test in this repo.
+
+    That is a real coverage loss and it is recorded rather than implied by a green suite -- the
+    same move ``stale_rms_base`` made for QRS_Detection. The structural invariant below is what
+    can still be checked cheaply; it is not a substitute.
+    """
+    assert register()["coverage"]["remove_qrs_single_arithmetic"] == "uncovered-but-documented"
+
+    # The complementarity that holds by construction: each gap starts one sample after the ramp
+    # that precedes it ends. Needs no MATLAB -- it is a relationship between two outputs.
+    fpt = _qrs([700.0, 1500.0, 2300.0, 3100.0])
+    _, isig, insig = Remove_QRS_single(SIGNAL, FS, fpt)
+    np.testing.assert_array_equal(insig[:, 0], isig[:, 1] + 1)

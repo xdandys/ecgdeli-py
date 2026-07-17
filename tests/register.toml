@@ -73,10 +73,43 @@ B48 = "replicated"
 # test_qrs_detection.py::test_the_stale_rms_path_is_recorded_one_way_or_the_other).
 stale_rms_base = "uncovered-but-documented"
 
+# Remove_QRS_single has NO caller in src/ (upstream dead code, ported anyway), so the R0 oracle
+# cannot reach it and test_regression gates none of its arithmetic. Its only numeric parity gate
+# was the Stage-6 MATLAB sweep, retired with the harness in R3a. Its geometry (which branch
+# fires, which index is written, which exception is raised) is pinned by test_remove_waves.py;
+# its sample values -- the [-7,7] span, the R/6 first-beat Remove_L, the 60 ms arm, the
+# mmedian(S-R) else-arm -- are pinned by nothing. Recorded rather than left as a green suite
+# implying coverage (guarded by
+# test_remove_waves.py::test_remove_qrs_single_arithmetic_is_recorded_as_uncovered).
+remove_qrs_single_arithmetic = "uncovered-but-documented"
+
 [gate_c]
 # Counts the Gate-C negative-control tests reference. Full matrices: ARCHIVE/PARITY-stages.md.
-# B30's repair is invisible to every Tier-1 record (and to the fixture written for the bug).
-b30_repair_tier1 = "0 of 5"
+# Each was measured against a corpus/harness that R3a retired; they survive here as recorded
+# facts because the tests that produced them can no longer run.
+
+# B30's repair is invisible to every oracle record (and to the fixture written for the bug).
+# Re-measured in R3c on the eight R0 oracle records, replacing the old "0 of 5" Tier-1 count.
+b30_repair_tier1 = "0 of 8"
+
+# E27: spelling the Poincare rotation's `/ sqrt(2)` as `* (1/sqrt(2))` is algebraically
+# identical and one ULP different. It breaks `perc` on exactly 19 of 1849 corpus lead-records
+# -- the only evidence that the source-grep guarding the division is not decoration (E14). No
+# unit test on any input can see it: the ULP only becomes decisive through the inclusive
+# >=/<= at remove_qrst.py:122/124, on data with the right marginal geometry.
+e27_multiply_spelling = "19 of 1849"
+
+# Remove_QRS_single's right-clip arm writes [NaN, NaN] into intervalNotSigmoid on 85 of 1849
+# corpus leads (0.3%) -- an arm of an output nothing has ever consumed. The branch is still
+# pinned (test_the_right_clip_leaves_the_third_output_nan); the rarity evidence is this number.
+remove_qrs_single_nan_rows = "85 of 1849"
+
+# B40: MATLAB's `single op double` demotes to single; NumPy's rule is the opposite. Demoting
+# the ramp up front -- MATLAB's documented behaviour -- gets within one float32 ULP on 8% of
+# the blanked samples, and no operand ordering tried does better. Unbuyable without a MATLAB
+# float32 golden; test_the_single_precision_path_stays_in_single_precision pins what remains
+# checkable (the dtype propagates and the path is not a no-op).
+b40_single_precision_ulp = "within 1 float32 ULP on 8% of blanked samples"
 
 [taxonomy]
 # R4a classification (refactor stage R4a). Orthogonal to `status` above: `status` records what a
