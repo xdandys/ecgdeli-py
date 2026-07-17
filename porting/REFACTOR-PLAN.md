@@ -208,7 +208,7 @@ stage ends green against the R0 oracle and is sized for one working session.
 - **Gate:** branch coverage on the surviving core ≥ the current gate (or a re-justified number);
   `test_regression` green; no test imports a deleted golden.
 - **Risk:** medium — this is the bulk of the 8,783 test LOC; may spill to a second session (that's fine).
-- **Status (2026-07-17): IN PROGRESS on branch `refactor/r3c-rehome-tests` — ~85% done.** Gate now
+- **Status (2026-07-17): IN PROGRESS on branch `refactor/r3c-rehome-tests` — ~90% done; Steps 2 and 3 complete.** Gate now
   enforces statement+branch coverage (`branch=true`, `fail_under=93`; baseline 94.47%). Reusable
   fixtures live in **`tests/_synth.py`** (`synth_ecg`, `fpt_with_r_peaks`, `real_ecg`).
   Converted, one commit each, every one green with coverage **up** rather than merely held:
@@ -216,7 +216,7 @@ stage ends green against the R0 oracle and is sized for one working session.
   `test_processing_helpers`, `test_check_t_wave`, `test_create_template`, `test_p_morphology`,
   `test_stage10_features`, and now the three remaining heavy files — `test_sync_beats` (790→462),
   `test_remove_waves` (654→435), `test_p_detection` (1002→869).
-  Full non-slow suite: **509 passed, coverage 94.99%** (from 94.75%); `sync_beats.py` and all
+  Full non-slow suite: **478 passed, coverage 94.99%** (from 94.75%); `sync_beats.py` and all
   three `remove_*.py` are at **100%**.
   - Rehoming has been *net additive* to coverage: it reached six branches the golden suite never
     did, because a hand-built input can be aimed at a branch in a way a corpus sweep cannot —
@@ -234,11 +234,28 @@ stage ends green against the R0 oracle and is sized for one working session.
     **`Remove_QRS_single`'s arithmetic is now gated by nothing** (no caller in `src/`, so the
     oracle cannot reach it, and R3a retired its only numeric gate; its geometry is pinned, its
     sample values are not).
-  **Remaining:** `test_t_detection` (**hard** — B13/B19/B15 fixtures resist synthetic
-  reproduction; convert all-or-nothing); then `test_filtering` + `test_goldens` traps; then the
-  golden-dir removal + conftest/ruff cleanup + `fail_under` tighten (this is when
-  `tests/goldens/*` except `oracle/` is finally deleted — the converted files no longer read the
-  goldens, but the files are still on disk).
+  - **Step 3 is complete too:** `test_filtering` (529→400, converted to frequency-domain
+    contracts — a tone in, the gain read off the DFT — which covers all three filter designs
+    with one threshold and no frozen vectors) and `test_goldens` (deleted; its traps were
+    already in `test_compat`, its "why compat exists" negative controls moved there, its
+    designfilt taps moved to `test_p_morphology` and now assert on the `_fir_taps` literals that
+    actually ship rather than on a banked copy nothing compared them to).
+  - **The `test_t_detection` HARD flag is retired — it rested on a false premise.** The plan
+    recorded B13/B19 as needing FPT onsets "tuned to the exact 20000-sample `base_signal`
+    wavelet-crossing structure — searched for, not guessed". True, and beside the point: the
+    search already happened, and its answer is a five-row `uint16` table. Only the *signal* was
+    missing, and it was never opaque — `base_signal.npz` is exactly
+    `filter_ecg(loadmat(EXAMPLE_MAT)["signal"][:20000, 0], 1000.0)`, the bundled example from
+    the `porting/original` submodule (maxdiff **2.35e-13**; recipe uniquely pinned). The drift
+    cannot move a fiducial point — crossings are integer indices off sign changes — and that is
+    verified, not argued: all three fixtures' `isoPosition` vectors come out bit-identical to
+    MATLAB's on the regenerated signal. Now **`tests/_synth.base_ecg()`**.
+  **Remaining:** `test_t_detection` (tractable now; the one real cliff is `t_detection.py:822`,
+  which the oracle path misses on all eight records and which survives only by driving per-lead
+  `T_Detection` on `incartdb__I01` — whatever replaces `test_tier1_real_leads` must keep that
+  drive and say why). Then the golden-dir removal + conftest/ruff cleanup + `fail_under` tighten
+  (this is when `tests/goldens/*` except `oracle/` is finally deleted — no test reads them now,
+  but the files are still on disk).
   Pattern & per-file log: `~/.claude/plans/continue-with-r3c-per-eager-reef.md` + memory
   `r3c-test-rehoming-approach`.
 
