@@ -94,12 +94,18 @@ markers = [
 ]
 
 # ---------------------------------------------------------------- coverage
-# The Stage 12 gate (PORTING-PLAN.md §7) requires >90% branch coverage on the
-# processing layer. `fail_under` makes that machine-enforced: CI already runs
-# `pytest --cov=ecgdeli`, and this turns a regression below 90% into a red build
-# instead of a silently-drifting number.
+# `branch = true` makes the gate what Stage 12 always claimed it was -- statement
+# *and* branch coverage on the whole package -- rather than the line-only number
+# the config used to enforce. CI runs `pytest --cov=ecgdeli --cov-branch`, and
+# `fail_under` turns a regression below the floor into a red build.
+#
+# The floor is a justified value just under the R3c baseline (combined
+# statement+branch coverage was 94.47% when the MATLAB-golden tests were rehomed
+# onto self-generated vectors); the small margin absorbs the combined-metric
+# granularity without letting a genuinely dropped branch pass unnoticed.
 [tool.coverage.run]
 source = ["ecgdeli"]
+branch = true
 
 [tool.coverage.report]
-fail_under = 90
+fail_under = 93

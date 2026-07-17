@@ -32,4 +32,4 @@ jobs:
         run: uv run mypy
 
       - name: Test
-        run: uv run pytest --cov=ecgdeli --cov-report=term-missing
+        run: uv run pytest --cov=ecgdeli --cov-branch --cov-report=term-missing
