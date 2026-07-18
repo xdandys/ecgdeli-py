@@ -372,6 +372,26 @@ stage ends green against the R0 oracle and is sized for one working session.
   catalog docstrings) while **guarding each primitive against the R0 oracle / its own reference test**.
   The behavior (F5) does not move. **Gate:** compat tests + `test_regression` green. **Risk:** medium
   (this file is where a silent semantic slip hurts most — change one primitive at a time).
+- **Status (2026-07-18): COMPLETE.** Two output-neutral commits, each `make ci` + `make oracle-check`
+  byte-identical in **both** fidelity modes.
+  - **Commit 1 — coercion dedup (the only change with runtime surface).** Three typed-boundary
+    helpers — `_f64`/`_intp` (confine the untyped SciPy/PyWavelets return) and `_scalar_or_array`
+    (mirror MATLAB's 0-D→scalar collapse) — replaced the `x: Any = scipy.foo(...); return
+    np.asarray(x, dtype=…)` dance across the seven private `_sp_*` shims and the
+    `mround`/`mquantile`/`mvar` return sites, dropping ~22 scattered `: Any` locals (net −28 lines).
+    `mypy --strict` guards the boundary; **no scipy/numpy primitive call changed**, so the exact
+    banned-call set `test_architecture` pins is untouched. `_pywt_swt` (genuinely `list[Any]`) and
+    `mmin2`/`mmax2` (12-line twins — the load-bearing list says don't DRY past what exists) left as-is;
+    `mmedian` needed no change (it returns `float(...)`/arrays directly, never the collapse idiom).
+  - **Commit 2 — moderate docstring trim (pure prose).** Collapsed the multi-paragraph docstrings
+    (`mmean_rows`, `mhist`, `mfindpeaks_opts`, `mdecimate`, `mswt`) to purpose + the one load-bearing
+    warning, moving worked numeric derivations out to the paired tests that already encode them
+    (`test_mhist_builds_the_edges_first`, `test_mdecimate_phase_offset`). Every "do NOT do X" warning
+    kept; `mfindpeaks_opts` keeps its 5-step ordering spec (net −22 lines). `mmedian`/`mpca_mahal` left
+    as-is (already purpose+warning, no derivation); the top module catalog kept as the index.
+  - Final: **480 passed, 2 skipped**, coverage **95.00%** (≥ 94.8), ruff/format/mypy --strict clean.
+    `compat.py` stays a single module (the `test_architecture` exemption holds). `zpk2sos`/`keep_odd`
+    is in `core/filtering/_shared.py`, out of scope — R6b touched only `compat.py`.
 
 ### R7 — Public-API errors, packaging, release
 - Implement F3: validate inputs at the 0-based facade and raise clean Python exceptions; keep MException
