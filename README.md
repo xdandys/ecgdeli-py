@@ -5,6 +5,11 @@ A faithful, numerically validated Python port of [**ECGdeli**](https://github.co
 full filtering and processing pipeline: fiducial-point detection and wave
 delineation for P, QRS and T.
 
+> **Unofficial community port.** Not affiliated with, endorsed by, or maintained
+> by KIT-IBT. The algorithms are theirs (see [citation](#license-and-citation));
+> the Python translation is independent. Please report issues with *this port*
+> here — not against the upstream MATLAB repository.
+
 ![ECGdeli delineation of the bundled record, lead II — P/QRS/T peaks as dots, on/off boundaries as dashed lines](examples/annotated_ecg.png)
 
 ```python
