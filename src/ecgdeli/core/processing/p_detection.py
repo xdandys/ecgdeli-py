@@ -203,9 +203,6 @@ def detect_p(signal: ArrayLike, samplerate: float, FPT: ArrayLike, *varargin: ob
         MatlabValueError: On the non-terminating widen loop -- the project's only deliberate
             deviation. See :func:`_intervals`.
     """
-    # The source prints; so do we, so either implementation gives the same log trace.
-    print("Detecting P Waves...")
-
     if len(varargin) == 0:
         take_wt_max = 1.0
     elif len(varargin) == 1:
@@ -213,7 +210,6 @@ def detect_p(signal: ArrayLike, samplerate: float, FPT: ArrayLike, *varargin: ob
     else:
         # Not an error: ``FPT`` is the input's name AND the output's, so the bare return hands
         # the caller's own table back, untouched, with no P wave in it.
-        print("Too many input arguments.")
         out: F64 = np.array(FPT, dtype=np.float64, copy=True)
         return out
 
@@ -321,7 +317,6 @@ def _wavelet(replaced_signal: ArrayLike, n_signal: int, samplerate: float) -> F6
 
     x = int(np.floor(np.log2(samplerate / 2 / 7)))
     if x < 1:
-        print("Very low sampling frequency")
         x = 1
 
     n = replaced.size
@@ -918,5 +913,4 @@ def _extrapolate_ends(fpt: F64, fptp: F64) -> F64:
     fpt[-1, 1] = fpt[-1, 6] - medpr
     fpt[-1, 2] = fpt[-1, 6] - medproff
 
-    print("Done")
     return fpt

@@ -17,8 +17,6 @@ the strict and repaired arms. No frozen consensus tables.
 
 from __future__ import annotations
 
-import contextlib
-import io
 import warnings
 
 import numpy as np
@@ -78,7 +76,7 @@ def _per_lead_fpts(record: str) -> tuple[F64, float, list[F64]]:
     frequency-filtered, isoline-corrected signal, which is what the oracle pipeline does.
     """
     raw, fs = real_ecg(record)
-    with warnings.catch_warnings(), contextlib.redirect_stdout(io.StringIO()):
+    with warnings.catch_warnings():
         warnings.simplefilter("ignore", UserWarning)
         x: F64 = ecgdeli.filter_ecg(raw, fs)
         cells = [detect_qrs(x[:, k], fs) for k in range(x.shape[1])]
@@ -603,7 +601,7 @@ def test_the_second_sync_beats_is_idempotent(record: str) -> None:
     x, fs, cells = _per_lead_fpts(record)
     single, single_cells = sync_beats(cells, fs)
 
-    with warnings.catch_warnings(), contextlib.redirect_stdout(io.StringIO()):
+    with warnings.catch_warnings():
         warnings.simplefilter("ignore", UserWarning)
         double, double_cells = annotate_multi(x, fs, "QRS")
 

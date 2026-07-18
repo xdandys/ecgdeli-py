@@ -8,7 +8,6 @@ coordinate shift, restores shapes, and enforces the orientation contract. The lo
 
 from __future__ import annotations
 
-import io
 from pathlib import Path
 
 import numpy as np
@@ -168,27 +167,3 @@ def test_p_morphology_matches_core(raw: npt.NDArray[np.float64], annotation: Ann
 
     pmorph, _ = p_morphology_core(raw, FS, [lead.to_matlab() for lead in annotation.leads])
     np.testing.assert_array_equal(morph.labels, pmorph.astype(np.int64))
-
-
-# --------------------------------------------------------------------------- verbosity
-
-
-def test_annotate_is_quiet_by_default(
-    filtered: npt.NDArray[np.float64], capsys: pytest.CaptureFixture[str]
-) -> None:
-    """The ported detectors' `disp` chatter is swallowed unless verbose=True."""
-    ecgdeli.annotate(filtered, FS)
-    assert capsys.readouterr().out == ""
-
-    ecgdeli.annotate(filtered, FS, verbose=True)
-    assert capsys.readouterr().out != ""
-
-
-def test_verbose_chatter_goes_to_real_stdout(filtered: npt.NDArray[np.float64]) -> None:
-    """A sanity check that _maybe_quiet redirects rather than globally silencing print."""
-    import contextlib
-
-    buffer = io.StringIO()
-    with contextlib.redirect_stdout(buffer):
-        ecgdeli.annotate(filtered, FS, verbose=True)
-    assert "Detecting P Waves" in buffer.getvalue()

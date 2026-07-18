@@ -349,6 +349,23 @@ stage ends green against the R0 oracle and is sized for one working session.
   suppressing at the API); modernize type hints; tidy `_errors.py` multiple-inheritance if unneeded;
   enum/dataclass cleanups. **Out of scope:** anything on the load-bearing list.
 - **Gate:** `test_regression` green; mypy --strict clean. **Risk:** low-medium.
+- **Status (2026-07-18): COMPLETE.** Exploration collapsed three of the four bullets to no-ops, all
+  confirmed already-idiomatic: type hints (`from __future__ import annotations` in every module, zero
+  legacy `typing` generics, `X | None`, `ArrayLike`/`F64`/`Idx` — already enforced by ruff `UP`/`NPY` +
+  `mypy --strict`); `_errors.py` multiple inheritance is **load-bearing, kept** (three tests pin
+  `isinstance(exc, IndexError)`, pairing the MATLAB `MException` id with the natural Python base); and
+  the `IntEnum`/frozen-slots dataclasses are already clean. The one substantive change: **all ported
+  `disp`/`fprintf` prints deleted wholesale** (user decision — no `warnings.warn` conversion; the
+  library goes silent on those edge paths while every early-return/assignment behavior is preserved).
+  Ten `print()` sites removed across `p_detection`, `create_template`, `check_t_wave`, `get_p_morphology`
+  (its print-only `_confidence` helper deleted entirely); the pre-existing `warnings.warn(UserWarning)`
+  calls in `qrs_detection`/`annotate_ecg_multi`/`check_r_peaks_multi` were already idiomatic and left
+  untouched. The API's now-purposeless stdout suppression is gone: `_maybe_quiet`, the `verbose` kwarg on
+  `annotate`/`p_morphology`, and the orphaned `contextlib`/`io`/`Iterator` imports. The two `capsys`
+  verbosity tests were removed and the now-dead `redirect_stdout(StringIO())` chatter-suppressors stripped
+  from `tests/_synth.py`, `test_p_detection.py`, `test_sync_beats.py`. One output-neutral commit;
+  `test_regression` byte-identical in **both** fidelity modes. Final: **480 passed, 2 skipped**, coverage
+  **95.00%** (up from 94.97%; ≥ 94.8), ruff/format/mypy --strict clean.
 
 ### R6b — Tidy `compat.py` internals (contract frozen)
 - Refactor the 34 primitives for readability (dedupe the private SciPy/PyWavelets shims, shorten the

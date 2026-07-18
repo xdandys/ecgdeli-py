@@ -28,8 +28,6 @@ half: *the tie exists, therefore the winner is not determined by the algorithm.*
 
 from __future__ import annotations
 
-import contextlib
-import io
 import warnings
 from typing import Any
 
@@ -64,9 +62,8 @@ def _fq(r_peaks: list[float], *, dq: float = 20.0) -> F64:
 
 
 def _run(sig: Any, fs: float, fpt: F64, *varargin: object) -> F64:
-    """``detect_p`` with its ``disp`` chatter swallowed."""
-    with contextlib.redirect_stdout(io.StringIO()):
-        return detect_p(sig, fs, fpt, *varargin)
+    """``detect_p`` with its ``varargin`` forwarded."""
+    return detect_p(sig, fs, fpt, *varargin)
 
 
 # ======================================================================================
@@ -93,12 +90,11 @@ def test_cell2mat_drops_the_trailing_empty_cell() -> None:
     # And the rule itself, on the search table: N beats give N-2 P-peak rows.
     x = synth_ecg(n_beats=8, rr=0.8)
     fpt = _fq([700.0 + 800.0 * i for i in range(6)], dq=9.0)
-    with contextlib.redirect_stdout(io.StringIO()):
-        filt = P._gauss_bandpass(x, FS)
-        rep, ant = remove_qrst(filt, FS, fpt)
-        sum_sig = P._wavelet(rep, x.size, FS)
-        on, off, rpeak, d_sum, d_filt = P._intervals(sum_sig, filt, fpt, ant, FS)
-        p = P._search_intervals(rep, sum_sig, d_sum, d_filt, rpeak, on, off, FS, 1.0)
+    filt = P._gauss_bandpass(x, FS)
+    rep, ant = remove_qrst(filt, FS, fpt)
+    sum_sig = P._wavelet(rep, x.size, FS)
+    on, off, rpeak, d_sum, d_filt = P._intervals(sum_sig, filt, fpt, ant, FS)
+    p = P._search_intervals(rep, sum_sig, d_sum, d_filt, rpeak, on, off, FS, 1.0)
     assert p.shape[0] == fpt.shape[0] - 2, "the N-2 rule moved -- every block index shifts"
 
 
@@ -183,9 +179,8 @@ def test_a_row_vector_is_silent_garbage_and_not_an_error() -> None:
     vector eventually raises downstream is signal-dependent and is deliberately not asserted.
     """
     x = synth_ecg(n_beats=5, rr=1.0)
-    with contextlib.redirect_stdout(io.StringIO()):
-        col = np.asarray(P._gauss_bandpass(x, FS)).ravel()
-        row = np.asarray(P._gauss_bandpass(x.reshape(1, -1), FS)).ravel()
+    col = np.asarray(P._gauss_bandpass(x, FS)).ravel()
+    row = np.asarray(P._gauss_bandpass(x.reshape(1, -1), FS)).ravel()
 
     assert not np.array_equal(row, col), "the row vector was transposed or validated -- it is not"
 
@@ -208,9 +203,8 @@ def test_a_single_precision_signal_takes_b40s_only_door() -> None:
     means in observable terms.
     """
     x = synth_ecg(n_beats=5, rr=1.0)
-    with contextlib.redirect_stdout(io.StringIO()):
-        got32 = np.asarray(P._gauss_bandpass(x.astype(np.float32), FS))
-        got64 = np.asarray(P._gauss_bandpass(x.astype(np.float64), FS))
+    got32 = np.asarray(P._gauss_bandpass(x.astype(np.float32), FS))
+    got64 = np.asarray(P._gauss_bandpass(x.astype(np.float64), FS))
 
     assert not np.array_equal(got32.ravel(), got64.astype(np.float32).ravel()), (
         "the single-precision door is now a no-op -- B40 cannot ride it and the note is stale"
@@ -538,11 +532,10 @@ def test_the_widening_loop_is_the_first_non_empty_x_in_the_project() -> None:
     """
     x = synth_ecg(n_beats=5, rr=1.0)
     fpt = _fq([500.0, 900.0, 920.0, 1800.0, 2700.0])
-    with contextlib.redirect_stdout(io.StringIO()):
-        filt = P._gauss_bandpass(x, FS)
-        rep, ant = remove_qrst(filt, FS, fpt)
-        sum_sig = P._wavelet(rep, x.size, FS)
-        on, off, _rpeak, _d_sum, _d_filt = P._intervals(sum_sig, filt, fpt, ant, FS)
+    filt = P._gauss_bandpass(x, FS)
+    rep, ant = remove_qrst(filt, FS, fpt)
+    sum_sig = P._wavelet(rep, x.size, FS)
+    on, off, _rpeak, _d_sum, _d_filt = P._intervals(sum_sig, filt, fpt, ant, FS)
 
     formula = (fpt[:, 4] - mround(35e-3 * FS))[1:]
     widened = np.flatnonzero(off != formula)
@@ -571,10 +564,7 @@ def test_the_widening_step_is_zero_below_50_hz_and_the_port_refuses_to_hang() ->
         scale = fs / 1000.0
         r_peaks = [float(round(r * scale)) for r in (500.0, 900.0, 920.0, 1800.0, 2700.0)]
         fpt = _fq(r_peaks, dq=max(1.0, round(20 * scale)))
-        with (
-            pytest.raises(MatlabValueError, match="would not terminate"),
-            contextlib.redirect_stdout(io.StringIO()),
-        ):
+        with pytest.raises(MatlabValueError, match="would not terminate"):
             filt = P._gauss_bandpass(x, fs)
             rep, ant = remove_qrst(filt, fs, fpt)
             sum_sig = P._wavelet(rep, x.size, fs)
@@ -589,11 +579,10 @@ def test_off1_is_the_only_clamped_element() -> None:
     """
     x = synth_ecg(n_beats=5, rr=1.0)
     fpt = _fq([1.0, 30.0, 900.0, 1800.0, 2700.0], dq=26.0)
-    with contextlib.redirect_stdout(io.StringIO()):
-        filt = P._gauss_bandpass(x, FS)
-        rep, ant = remove_qrst(filt, FS, fpt)
-        sum_sig = P._wavelet(rep, x.size, FS)
-        on, off, _r, _d, _df = P._intervals(sum_sig, filt, fpt, ant, FS)
+    filt = P._gauss_bandpass(x, FS)
+    rep, ant = remove_qrst(filt, FS, fpt)
+    sum_sig = P._wavelet(rep, x.size, FS)
+    on, off, _r, _d, _df = P._intervals(sum_sig, filt, fpt, ant, FS)
 
     assert off[0] == 1, "off(1) was not clamped"
     assert not np.any(off[1:] == 1), "a later off was clamped too -- only the first may be"
@@ -743,7 +732,7 @@ def _p_internals(record: str, lead: int) -> tuple[F64, F64, F64, F64, F64]:
     from ecgdeli.core.processing import detect_qrs, detect_t, sync_beats
 
     raw, fs = real_ecg(record)
-    with warnings.catch_warnings(), contextlib.redirect_stdout(io.StringIO()):
+    with warnings.catch_warnings():
         warnings.simplefilter("ignore", UserWarning)
         sig = ecgdeli.filter_ecg(raw, fs)
         cell = [detect_qrs(sig[:, i], fs) for i in range(sig.shape[1])]

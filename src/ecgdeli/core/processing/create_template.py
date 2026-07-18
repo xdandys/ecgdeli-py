@@ -149,7 +149,6 @@ def create_template(
     if Preselected_Beats_Index.size == 0:
         # The repo's only `randn`, on an untestable-by-golden warning path; values discarded.
         Template = np.random.randn(int(L1 + L2 + 1))  # noqa: NPY002
-        print("Warning: Not Enough QRS complexes to build a Template")
         return Template, int(L1 + 1), 1.0, np.zeros((0, 0))
 
     # Drop beats whose +-L window overruns either signal border.
@@ -241,7 +240,6 @@ def create_template(
             ampRpeak = float(Template[posRpeak - 1])
     else:
         # Beat selection emptied the matrix -> a plain average template.
-        print("Average template is used...")
         Template = np.asarray(Matrix_ecg[:, Selected_Beats_Index].mean(axis=1))
         ampRpeak = float(Template[int(L1)])
         posRpeak = int(L1 + 1)

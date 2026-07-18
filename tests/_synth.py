@@ -66,16 +66,12 @@ def base_ecg() -> tuple[F64, float]:
     RR modulation (583 -> 547 -> 558 ms) and real amplitude variation, which is exactly what the
     wavelet-crossing branches need and what a sum of gaussians cannot supply.
     """
-    import contextlib
-    import io
-
     from scipy.io import loadmat
 
     import ecgdeli
 
     raw = np.asarray(loadmat(_EXAMPLE_MAT)["signal"][:20000, 0], dtype=np.float64)
-    with contextlib.redirect_stdout(io.StringIO()):
-        filtered: F64 = np.asarray(ecgdeli.filter_ecg(raw, 1000.0), dtype=np.float64).ravel()
+    filtered: F64 = np.asarray(ecgdeli.filter_ecg(raw, 1000.0), dtype=np.float64).ravel()
     return filtered, 1000.0
 
 

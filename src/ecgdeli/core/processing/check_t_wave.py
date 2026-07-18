@@ -91,8 +91,7 @@ def check_t_wave(signal: ArrayLike, samplerate: float, FPT: ArrayLike, *varargin
     if fpt.ndim == 1:
         fpt = fpt[np.newaxis, :]
 
-    if fpt.shape[0] < 3:  # a non-crash: warn and hand back an EMPTY table.
-        print("Warning: Too little QRS complexes were detected. Returning an empty FPT table")
+    if fpt.shape[0] < 3:  # a non-crash: hand back an EMPTY table.
         return np.zeros((0, 0))
 
     n_beats = fpt.shape[0]

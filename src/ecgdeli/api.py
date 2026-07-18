@@ -23,9 +23,6 @@ through to the mode-sensitive core.
 
 from __future__ import annotations
 
-import contextlib
-import io
-from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import IntEnum
 from typing import Literal
@@ -91,20 +88,6 @@ def _restore(out: npt.ArrayLike, was_1d: bool) -> F64:
     """Match the primitive's output shape to its input: a 1-D lead stays 1-D."""
     arr = np.asarray(out, dtype=np.float64)
     return arr.reshape(-1) if was_1d else arr
-
-
-@contextlib.contextmanager
-def _maybe_quiet(verbose: bool) -> Iterator[None]:
-    """Swallow the detectors' ported ``disp`` chatter unless the caller asked to see it.
-
-    ``detect_p`` and friends faithfully reproduce MATLAB's "Detecting P Waves..." / "Done"
-    prints. That is correct for the parity core and noise for an API, so it is off by default.
-    """
-    if verbose:
-        yield
-    else:
-        with contextlib.redirect_stdout(io.StringIO()):
-            yield
 
 
 # --------------------------------------------------------------------------- filtering
@@ -281,7 +264,6 @@ def annotate(
     *,
     waves: Waves = "all",
     reference: FPT | None = None,
-    verbose: bool = False,
 ) -> Annotation:
     """Detect P/QRS/T fiducials on every lead and reconcile them (``Annotate_ECG_Multi.m``).
 
@@ -295,7 +277,6 @@ def annotate(
         reference: a precomputed consensus FPT. When given, every lead's R peaks are re-checked
             against it (``check_r_peaks``) instead of detected from scratch, and the first
             beat-sync is skipped. Pass an :class:`FPT` so it goes through the safe adapter.
-        verbose: let the detectors' MATLAB-style progress prints through (off by default).
 
     Returns:
         An :class:`Annotation` (0-based).
@@ -315,8 +296,7 @@ def annotate(
     sig = _as_signal(signal)
     extra: tuple[object, ...] = (waves,) if reference is None else (waves, reference.to_matlab())
 
-    with _maybe_quiet(verbose):
-        multichannel, cell = annotate_multi(sig, fs, *extra)
+    multichannel, cell = annotate_multi(sig, fs, *extra)
 
     return Annotation(
         consensus=FPT.from_matlab(multichannel),
@@ -361,9 +341,7 @@ class PMorphology:
     peaks: list[F64 | None]
 
 
-def p_morphology(
-    signal: npt.ArrayLike, fs: float, annotation: Annotation, *, verbose: bool = False
-) -> PMorphology:
+def p_morphology(signal: npt.ArrayLike, fs: float, annotation: Annotation) -> PMorphology:
     """Classify each detected P wave's morphology (``Get_P_Morphology.m``).
 
     Args:
@@ -373,13 +351,11 @@ def p_morphology(
             only affects the ``fixed``-mode redesign.)
         annotation: an :class:`Annotation` whose P columns are populated, i.e. produced with
             ``waves`` in ``{"all", "PQRST", "PQRS", "P", "PT"}``.
-        verbose: let the function's MATLAB-style progress prints through (off by default).
 
     Returns:
         A :class:`PMorphology`.
     """
     sig = _as_signal(signal)
     tables = [lead.to_matlab() for lead in annotation.leads]
-    with _maybe_quiet(verbose):
-        pmorph, peaks = p_morphology_core(sig, fs, tables)
+    pmorph, peaks = p_morphology_core(sig, fs, tables)
     return PMorphology(labels=np.asarray(pmorph).astype(np.int64), peaks=list(peaks))

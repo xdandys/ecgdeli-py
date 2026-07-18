@@ -408,33 +408,6 @@ def _mshape_pass(  # a literal transliteration; do not refactor into pieces
                         _pk_set(peaks_cell, lead, row1, 2, float(hi))
 
 
-def _confidence(pmorph: F64, fpt: Sequence[F64]) -> None:
-    """Per-lead dominant-shape verdict. Computed and printed, never returned."""
-    labels = {
-        1: "pos. monophasic",
-        2: "neg. monophasic",
-        3: "pos. biphasic",
-        4: "neg. biphasic",
-        5: "pos. m-shaped",
-        6: "neg. m-shaped/notched",
-    }
-    n_rows = pmorph.shape[0]
-    for lead in range(len(fpt)):
-        col = pmorph[:, lead]
-        shape = [
-            int(np.sum(col == 1)),
-            int(np.sum(col == -1)),
-            int(np.sum(col == 2)),
-            int(np.sum(col == -2)),
-            int(np.sum(col == 3)),
-            int(np.sum(col == -3)),
-        ]
-        dom = int(np.argmax(shape)) + 1  # first max, 1-based
-        if n_rows and shape[dom - 1] > 0:
-            conf = shape[dom - 1] / n_rows
-            print(f"Lead no. {lead + 1} is {labels[dom]} with a probability of {conf:g}")
-
-
 def p_morphology_core(
     signal: ArrayLike, samplerate: float, FPT: Sequence[ArrayLike]
 ) -> tuple[F64, list[F64 | None]]:
@@ -474,14 +447,10 @@ def p_morphology_core(
     # PMorph row.
     if last_number >= 0 and bool(np.all(np.isnan(pks[last_number, :]))):
         pmorph[last_number, :] = 0
-        print(f"No shape detection possible for P-wave no. {last_number + 1}")
-    print("Checking for biphasic P-waves done, continuing with checking for M-shaped P-waves")
 
     # Fresh baseline/isoline/QRST prep from the ORIGINAL signal, then the 45 Hz LP.
     msignal_lp = _prepare_lp(sig, samplerate, fpt, _LP_MSHAPE)
     neg_msig = -msignal_lp
     _mshape_pass(msignal_lp, neg_msig, fpt, pmorph, peaks_cell)
 
-    _confidence(pmorph, fpt)
-    print("Done")
     return pmorph, peaks_cell
