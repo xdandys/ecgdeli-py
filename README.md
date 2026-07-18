@@ -5,6 +5,23 @@ A faithful, numerically validated Python port of [**ECGdeli**](https://github.co
 full filtering and processing pipeline: fiducial-point detection and wave
 delineation for P, QRS and T.
 
+![ECGdeli delineation of the bundled record, lead II — P/QRS/T peaks as dots, on/off boundaries as dashed lines](examples/annotated_ecg.png)
+
+```python
+import ecgdeli
+
+filtered = ecgdeli.filter_ecg(signal, fs=1000)   # band-pass → notch → isoline
+ann = ecgdeli.annotate(filtered, fs=1000)        # 1-D → single lead; 2-D (n, leads) → per lead
+ann.n_beats                                      # 197
+
+lead = ann.leads[1]                              # per-lead FPT (0-based, indexes signal directly)
+lead.r_peak, lead.qrs_on, lead.t_off, lead.p_on  # np.ndarray[int] sample positions per beat
+signal[lead.r_peak]                              # R-peak amplitudes — no ±1 shift needed
+```
+
+The figure above is produced by [`examples/annotate_example_ecg.py`](examples/annotate_example_ecg.py),
+which filters, delineates, and plots ECGdeli's own bundled record using only the public API.
+
 **Status: stable (v1.0.0).** The full filtering and P/QRS/T delineation pipeline, the 0-based
 public API, and the `p_morphology` feature layer. Parity is validated bit-for-bit against MATLAB
 R2026a across the corpus, and the delineation is validated clinically against the
