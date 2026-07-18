@@ -66,10 +66,6 @@ annotations: ## Fetch + pin the QTDB/LUDB expert annotations (clinical gate, par
 clinical: ## Score delineation vs QTDB/LUDB experts -> docs/CLINICAL.md
 	$(PY) tools/clinical_validation.py
 
-.PHONY: snippets
-snippets: ## Cut the Tier-1 snippets and regenerate tests/ATTRIBUTION.md
-	$(PY) tools/make_snippets.py
-
 .PHONY: clean
 clean: ## Remove build trees and caches (leaves data/ and goldens/ alone)
 	rm -rf build .mypy_cache .ruff_cache .pytest_cache
