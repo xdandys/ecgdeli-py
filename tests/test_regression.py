@@ -151,7 +151,7 @@ def test_r0b_overlap_nonempty() -> None:
     assert _CROSS, "no oracle id overlaps any MATLAB golden dir -- id-mapping regression?"
 
 
-#: The P columns (P_on, P_peak, P_off). ECGdeli's ``P_Detection`` has documented floating-point
+#: The P columns (P_on, P_peak, P_off). ECGdeli's ``detect_p`` has documented floating-point
 #: near-ties (E37/E38): a 1-ULP difference in a wavelet coefficient flips which candidate peak wins,
 #: moving the P fiducial tens of samples. The port reproduces MATLAB **exactly on QRS/J/T/class**;
 #: only P diverges, and only on these near-tie beats. The cross-check therefore certifies exactness
@@ -183,7 +183,7 @@ def test_r0b_matlab_ground_truth(oracle_id: str, oracle_npz: str, matlab_npz: Pa
     """Python ``"matlab"`` mode == MATLAB ground truth on the overlap. Certifies the Python oracle.
 
     The port is **bit-exact vs MATLAB on QRS/J/T/class fiducials**; P fiducials may differ on the
-    documented ``P_Detection`` near-ties (see ``_P_COLS``). This asserts consensus + every lead
+    documented ``detect_p`` near-ties (see ``_P_COLS``). This asserts consensus + every lead
     agree exactly outside the P columns; a divergence in any non-P column is a parity break.
 
     The committed Tier-1 records are windowed, so their FPTs cannot be compared beat-for-beat with

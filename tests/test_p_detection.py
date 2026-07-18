@@ -1,8 +1,8 @@
-"""Stage 8 -- ``P_Detection``.
+"""Stage 8 -- ``detect_p``.
 
 End-to-end P parity is covered by ``test_regression.py``: the oracle freezes columns 1-3 of the
 consensus and of every lead, on eight records, in both fidelity modes. What is left here is the
-branch behaviour those records do not reach -- and it is a lot of it, because ``P_Detection``'s
+branch behaviour those records do not reach -- and it is a lot of it, because ``detect_p``'s
 interesting branches need an FPT no detector would ever emit.
 
 Nearly everything below is driven either by a hand-built FPT on a ``synth_ecg`` beat train, or
@@ -39,10 +39,10 @@ import pytest
 import ecgdeli
 from ecgdeli._errors import MatlabIndexError, MatlabValueError
 from ecgdeli._fidelity import only_fix
-from ecgdeli._matlab.processing import p_detection as P  # noqa: N812
-from ecgdeli._matlab.processing.p_detection import P_Detection
-from ecgdeli._matlab.processing.remove_qrst import Remove_QRST
 from ecgdeli.compat import F64, mmean_rows, mround, msortrows
+from ecgdeli.core.processing import p_detection as P  # noqa: N812
+from ecgdeli.core.processing.p_detection import detect_p
+from ecgdeli.core.processing.remove_qrst import remove_qrst
 from tests._synth import real_ecg, synth_ecg
 from tests.conftest import register
 
@@ -64,9 +64,9 @@ def _fq(r_peaks: list[float], *, dq: float = 20.0) -> F64:
 
 
 def _run(sig: Any, fs: float, fpt: F64, *varargin: object) -> F64:
-    """``P_Detection`` with its ``disp`` chatter swallowed."""
+    """``detect_p`` with its ``disp`` chatter swallowed."""
     with contextlib.redirect_stdout(io.StringIO()):
-        return P_Detection(sig, fs, fpt, *varargin)
+        return detect_p(sig, fs, fpt, *varargin)
 
 
 # ======================================================================================
@@ -88,14 +88,14 @@ def test_cell2mat_drops_the_trailing_empty_cell() -> None:
         x = synth_ecg(n_beats=n_beats + 2, rr=0.8)
         fpt = _fq([700.0 + 800.0 * i for i in range(n_beats)], dq=9.0)
         out = _run(x, FS, fpt)
-        assert out.shape[0] == n_beats, "P_Detection must return the table it was given"
+        assert out.shape[0] == n_beats, "detect_p must return the table it was given"
 
     # And the rule itself, on the search table: N beats give N-2 P-peak rows.
     x = synth_ecg(n_beats=8, rr=0.8)
     fpt = _fq([700.0 + 800.0 * i for i in range(6)], dq=9.0)
     with contextlib.redirect_stdout(io.StringIO()):
         filt = P._gauss_bandpass(x, FS)
-        rep, ant = Remove_QRST(filt, FS, fpt)
+        rep, ant = remove_qrst(filt, FS, fpt)
         sum_sig = P._wavelet(rep, x.size, FS)
         on, off, rpeak, d_sum, d_filt = P._intervals(sum_sig, filt, fpt, ant, FS)
         p = P._search_intervals(rep, sum_sig, d_sum, d_filt, rpeak, on, off, FS, 1.0)
@@ -172,7 +172,7 @@ def test_the_even_kernel_is_where_mconv_same_earns_its_keep() -> None:
 
 
 def test_a_row_vector_is_silent_garbage_and_not_an_error() -> None:
-    """``P_Detection`` neither validates nor transposes -- unlike ``T_Detection.m:56-59``.
+    """``detect_p`` neither validates nor transposes -- unlike ``T_Detection.m:56-59``.
 
     ``size(filteredsignal, 2)`` is then N, so `:79`'s loop convolves **1x1 scalars**: each
     "column" is a single sample, and convolving a scalar by a kernel just scales it by the
@@ -200,7 +200,7 @@ def test_a_row_vector_is_silent_garbage_and_not_an_error() -> None:
 
 
 def test_a_single_precision_signal_takes_b40s_only_door() -> None:
-    """`:65-71`/`:93-95`. The cast-up-then-down round-trip, and B40 rides it into ``Remove_QRST``.
+    """`:65-71`/`:93-95`. The cast-up-then-down round-trip, and B40 rides it into ``remove_qrst``.
 
     ``gen_goldens.m`` cast to double, so ``flagsingle`` was 0 on all 1849 corpus leads -- this
     path is reachable only when the *caller* hands in a single signal. Asserted as a delta: the
@@ -450,10 +450,10 @@ def test_degenerate_fpt_block_skipping(n_beats: int) -> None:
 
 @pytest.mark.parametrize("n_beats", [1, 2])
 def test_b41_takes_p_detection_down_through_remove_qrst(n_beats: int) -> None:
-    """B41. `:305` calls ``Remove_QRST`` **unguarded**, and it throws on any FPT with < 3 beats.
+    """B41. `:305` calls ``remove_qrst`` **unguarded**, and it throws on any FPT with < 3 beats.
 
-    ``test_remove_waves.py`` pins this at ``Remove_QRST``'s own frame. It is pinned here with
-    **P_Detection's**, because that is the line a user's traceback names -- so the assertion is
+    ``test_remove_waves.py`` pins this at ``remove_qrst``'s own frame. It is pinned here with
+    **detect_p's**, because that is the line a user's traceback names -- so the assertion is
     on the traceback, not merely on the identifier.
     """
     x = synth_ecg(n_beats=5, rr=1.0)
@@ -462,8 +462,8 @@ def test_b41_takes_p_detection_down_through_remove_qrst(n_beats: int) -> None:
     assert exc.value.identifier == "MATLAB:badsubscript"
 
     frames = [f.name for f in __import__("traceback").extract_tb(exc.value.__traceback__)]
-    assert "P_Detection" in frames and "Remove_QRST" in frames, (
-        f"the crash no longer travels P_Detection -> Remove_QRST: {frames}"
+    assert "detect_p" in frames and "remove_qrst" in frames, (
+        f"the crash no longer travels detect_p -> remove_qrst: {frames}"
     )
 
 
@@ -540,7 +540,7 @@ def test_the_widening_loop_is_the_first_non_empty_x_in_the_project() -> None:
     fpt = _fq([500.0, 900.0, 920.0, 1800.0, 2700.0])
     with contextlib.redirect_stdout(io.StringIO()):
         filt = P._gauss_bandpass(x, FS)
-        rep, ant = Remove_QRST(filt, FS, fpt)
+        rep, ant = remove_qrst(filt, FS, fpt)
         sum_sig = P._wavelet(rep, x.size, FS)
         on, off, _rpeak, _d_sum, _d_filt = P._intervals(sum_sig, filt, fpt, ant, FS)
 
@@ -576,7 +576,7 @@ def test_the_widening_step_is_zero_below_50_hz_and_the_port_refuses_to_hang() ->
             contextlib.redirect_stdout(io.StringIO()),
         ):
             filt = P._gauss_bandpass(x, fs)
-            rep, ant = Remove_QRST(filt, fs, fpt)
+            rep, ant = remove_qrst(filt, fs, fpt)
             sum_sig = P._wavelet(rep, x.size, fs)
             P._intervals(sum_sig, filt, fpt, ant, fs)
 
@@ -591,7 +591,7 @@ def test_off1_is_the_only_clamped_element() -> None:
     fpt = _fq([1.0, 30.0, 900.0, 1800.0, 2700.0], dq=26.0)
     with contextlib.redirect_stdout(io.StringIO()):
         filt = P._gauss_bandpass(x, FS)
-        rep, ant = Remove_QRST(filt, FS, fpt)
+        rep, ant = remove_qrst(filt, FS, fpt)
         sum_sig = P._wavelet(rep, x.size, FS)
         on, off, _r, _d, _df = P._intervals(sum_sig, filt, fpt, ant, FS)
 
@@ -628,7 +628,7 @@ def test_the_template_fallbacks_fire_when_the_template_is_degenerate() -> None:
     * ``poff`` (`:840-841`) falls out of any 40 Hz record;
     * ``pon`` (`:838-839`) additionally needs a template with no usable onset, which an FPT
       that does **not** describe its signal produces -- beats claimed every 80 samples where
-      the record's real complexes are 112 apart. ``P_Detection`` is public and takes an FPT
+      the record's real complexes are 112 apart. ``detect_p`` is public and takes an FPT
       from anywhere, so this is a reachable input, not a contrivance.
 
     These two lines are reached by nothing else in the suite -- not by ``test_regression``'s
@@ -682,7 +682,7 @@ def test_take_wt_max_zero_refines_the_peak_and_moves_it() -> None:
     against a frozen table.
 
     That the two differ is the whole point: the ``else`` half had **zero** ground truth before
-    Stage 8 because ``gen_goldens.m`` called ``P_Detection`` with three arguments, so every
+    Stage 8 because ``gen_goldens.m`` called ``detect_p`` with three arguments, so every
     corpus record exercised only the ``if``.
     """
     x = synth_ecg(n_beats=6, rr=0.8)
@@ -737,22 +737,22 @@ def _top_two(sum_sig: F64, d_sum: F64, rpeak: F64, on: F64, off: F64, i: int) ->
 def _p_internals(record: str, lead: int) -> tuple[F64, F64, F64, F64, F64]:
     """One oracle lead, carried to the point where `:203` picks the P peak.
 
-    Mirrors ``P_Detection``'s own opening exactly, on the signal the oracle pipeline feeds it
+    Mirrors ``detect_p``'s own opening exactly, on the signal the oracle pipeline feeds it
     (``filter_ecg`` -> ``annotate``), so the extrema below are the ones the real run sorts.
     """
-    from ecgdeli._matlab.processing import QRS_Detection, Sync_Beats, T_Detection
+    from ecgdeli.core.processing import detect_qrs, detect_t, sync_beats
 
     raw, fs = real_ecg(record)
     with warnings.catch_warnings(), contextlib.redirect_stdout(io.StringIO()):
         warnings.simplefilter("ignore", UserWarning)
         sig = ecgdeli.filter_ecg(raw, fs)
-        cell = [QRS_Detection(sig[:, i], fs) for i in range(sig.shape[1])]
-        _, cell = Sync_Beats(cell, fs)
-        cell = [T_Detection(sig[:, i], fs, cell[i]) for i in range(sig.shape[1])]
+        cell = [detect_qrs(sig[:, i], fs) for i in range(sig.shape[1])]
+        _, cell = sync_beats(cell, fs)
+        cell = [detect_t(sig[:, i], fs, cell[i]) for i in range(sig.shape[1])]
 
         x = sig[:, lead - 1]
         filt = P._gauss_bandpass(x, fs)
-        rep, ant = Remove_QRST(filt, fs, cell[lead - 1])
+        rep, ant = remove_qrst(filt, fs, cell[lead - 1])
         sum_sig = P._wavelet(rep, x.size, fs)
         on, off, rpeak, d_sum, _ = P._intervals(sum_sig, filt, cell[lead - 1], ant, fs)
     return sum_sig, d_sum, rpeak, on, off

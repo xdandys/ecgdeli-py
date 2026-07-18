@@ -4,7 +4,7 @@ Both guards pass trivially on today's near-empty package -- which is the point.
 They are *live from day one*, so the invariant can never be violated in the
 first place, rather than being retrofitted after something has already broken.
 
-* **D4 guard** -- ``_matlab/`` may not import ``fpt.py``. If the 0-based facade
+* **D4 guard** -- ``core/`` may not import ``fpt.py``. If the 0-based facade
   leaks into the 1-based parity-tested core, the golden gate is gone (§4.1).
 * **Stage-1 guard** -- no bare NumPy defaults in ``src/``. ``np.round`` is
   banker's rounding where MATLAB rounds half away from zero; ``np.quantile``
@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 
 SRC = Path(__file__).resolve().parent.parent / "src" / "ecgdeli"
-MATLAB_PKG = SRC / "_matlab"
+CORE_PKG = SRC / "core"
 
 #: module -> attributes whose NumPy/SciPy default semantics differ from MATLAB's.
 BANNED_ATTRS: dict[str, dict[str, str]] = {
@@ -145,7 +145,7 @@ def f(x):
 def test_the_guard_bites() -> None:
     """A guard that cannot fail is not a guard, it is decoration.
 
-    Until Stage 2 lands there is no real code in ``_matlab/`` for
+    Until Stage 2 lands there is no real code in ``core/`` for
     ``test_no_bare_numpy_defaults`` to scan, so it passes on an empty set and proves
     nothing. This runs the same logic against source that *is* violating, and pins that all
     three import styles are caught -- including ``scipy.signal.decimate``, whose two-level
@@ -191,14 +191,14 @@ def test_compat_is_the_one_file_that_may_call_the_primitives() -> None:
     assert called, "compat.py calls no banned primitive -- what is it exempt *for*?"
 
 
-#: The 0-based facade. `_matlab/` may not reach any of it.
+#: The 0-based facade. `core/` may not reach any of it.
 FORBIDDEN_MODULES = {"ecgdeli.fpt", "ecgdeli.api"}
 #: ...including via `from ecgdeli import fpt`, which is an ImportFrom of plain `ecgdeli`.
 FORBIDDEN_NAMES = {m.split(".")[-1] for m in FORBIDDEN_MODULES}
 
 
 def _facade_imports(tree: ast.AST, label: str) -> list[str]:
-    """Every way `_matlab/` could reach the facade.
+    """Every way `core/` could reach the facade.
 
     The original guard tested `node.module in FORBIDDEN_MODULES`, which catches
     `from ecgdeli.fpt import FPT` and `import ecgdeli.fpt` -- but waves through
@@ -226,14 +226,14 @@ def _facade_imports(tree: ast.AST, label: str) -> list[str]:
     return violations
 
 
-@pytest.mark.parametrize("path", _python_files(MATLAB_PKG), ids=lambda p: p.name)
+@pytest.mark.parametrize("path", _python_files(CORE_PKG), ids=lambda p: p.name)
 def test_matlab_core_never_imports_the_facade(path: Path) -> None:
-    """D4: `_matlab/` stays 1-based with its sentinels intact."""
+    """D4: `core/` stays 1-based with its sentinels intact."""
     tree = ast.parse(path.read_text(), filename=str(path))
     violations = _facade_imports(tree, path.name)
 
     assert not violations, (
-        "_matlab/ must not import the 0-based facade -- it would let 0-based "
+        "core/ must not import the 0-based facade -- it would let 0-based "
         "indices leak into the parity-tested core (DESIGN.md, FPT sentinels):\n  "
         + "\n  ".join(violations)
     )
@@ -261,12 +261,12 @@ def test_the_d4_guard_bites() -> None:
     assert len(found) == 4, f"all four spellings must be caught; got {found}"
     assert any("from ecgdeli import fpt" in v for v in found)
     assert not any("set_fidelity" in v for v in found), (
-        "_matlab/ IS allowed to import the fidelity flag -- it is what the PARITY branches "
-        "switch on (Check_Small_RR's B6, Sync_R_Peaks' B3). Only the facade is forbidden."
+        "core/ IS allowed to import the fidelity flag -- it is what the PARITY branches "
+        "switch on (check_small_rr's B6, sync_r_peaks' B3). Only the facade is forbidden."
     )
 
 
 def test_the_d4_guard_is_no_longer_vacuous() -> None:
     """A guard with nothing to guard is decoration."""
     assert (SRC / "fpt.py").exists(), "fpt.py must exist or the D4 guard proves nothing"
-    assert _python_files(MATLAB_PKG), "there must be _matlab/ modules to scan"
+    assert _python_files(CORE_PKG), "there must be core/ modules to scan"

@@ -1,6 +1,6 @@
 """The user-facing API: filter, annotate, and read fiducials -- all 0-based.
 
-This is the one module allowed to bridge both worlds. It calls the 1-based ``_matlab/``
+This is the one module allowed to bridge both worlds. It calls the 1-based ``core/``
 transliteration and hands back the 0-based :class:`~ecgdeli.fpt.FPT` facade, so nothing a
 caller touches here is ever 1-based and no fiducial position is ever a raw ``-1``.
 
@@ -33,14 +33,16 @@ from typing import Literal
 import numpy as np
 import numpy.typing as npt
 
-from ecgdeli._matlab.filtering import (
-    ECG_Baseline_Removal,
-    ECG_High_Low_Filter,
-    Isoline_Correction,
-    Notch_Filter,
-)
-from ecgdeli._matlab.processing import Annotate_ECG_Multi, Get_P_Morphology
 from ecgdeli.compat import F64
+from ecgdeli.core.filtering import (
+    ecg_baseline_removal,
+    ecg_high_low_filter,
+    isoline_correction,
+)
+from ecgdeli.core.filtering import (
+    notch_filter as _notch_filter,  # facade owns the `notch_filter` name
+)
+from ecgdeli.core.processing import annotate_multi, p_morphology_core
 from ecgdeli.fpt import FPT, Intervals
 
 __all__ = [
@@ -57,7 +59,7 @@ __all__ = [
     "remove_baseline",
 ]
 
-#: The eight process flags of ``Annotate_ECG_Multi``, verbatim and case-sensitive.
+#: The eight process flags of ``annotate_multi``, verbatim and case-sensitive.
 Waves = Literal["all", "PQRST", "QRS", "PQRS", "QRST", "P", "T", "PT"]
 
 _WAVES: tuple[Waves, ...] = ("all", "PQRST", "QRS", "PQRS", "QRST", "P", "T", "PT")
@@ -95,7 +97,7 @@ def _restore(out: npt.ArrayLike, was_1d: bool) -> F64:
 def _maybe_quiet(verbose: bool) -> Iterator[None]:
     """Swallow the detectors' ported ``disp`` chatter unless the caller asked to see it.
 
-    ``P_Detection`` and friends faithfully reproduce MATLAB's "Detecting P Waves..." / "Done"
+    ``detect_p`` and friends faithfully reproduce MATLAB's "Detecting P Waves..." / "Done"
     prints. That is correct for the parity core and noise for an API, so it is off by default.
     """
     if verbose:
@@ -122,10 +124,10 @@ def remove_baseline(
     Returns:
         The wander-subtracted signal, same shape as the input. (The estimated baseline is the
         function's second MATLAB output and is dropped here; reach into
-        ``ecgdeli._matlab.filtering`` if you need it.)
+        ``ecgdeli.core.filtering`` if you need it.)
     """
     sig = _as_signal(signal)
-    filtered, _baseline = ECG_Baseline_Removal(sig, fs, window, overlap)
+    filtered, _baseline = ecg_baseline_removal(sig, fs, window, overlap)
     return _restore(filtered, sig.ndim == 1)
 
 
@@ -148,7 +150,7 @@ def bandpass_filter(
         The filtered signal, same shape as the input.
     """
     sig = _as_signal(signal)
-    return _restore(ECG_High_Low_Filter(sig, fs, low, high), sig.ndim == 1)
+    return _restore(ecg_high_low_filter(sig, fs, low, high), sig.ndim == 1)
 
 
 def notch_filter(
@@ -166,7 +168,7 @@ def notch_filter(
         The notched signal, same shape as the input.
     """
     sig = _as_signal(signal)
-    return _restore(Notch_Filter(sig, fs, freq, width), sig.ndim == 1)
+    return _restore(_notch_filter(sig, fs, freq, width), sig.ndim == 1)
 
 
 def correct_isoline(signal: npt.ArrayLike, *, bins: int | None = None) -> F64:
@@ -185,7 +187,7 @@ def correct_isoline(signal: npt.ArrayLike, *, bins: int | None = None) -> F64:
         not generally contain an exact zero.
     """
     sig = _as_signal(signal)
-    corrected, *_ = Isoline_Correction(sig, bins)
+    corrected, *_ = isoline_correction(sig, bins)
     return _restore(corrected, sig.ndim == 1)
 
 
@@ -221,11 +223,11 @@ def filter_ecg(
     sig = _as_signal(signal)
     x: F64 = sig
     if baseline:
-        x, _ = ECG_Baseline_Removal(x, fs, 1.0, 0.5)
-    x = ECG_High_Low_Filter(x, fs, low, high)
+        x, _ = ecg_baseline_removal(x, fs, 1.0, 0.5)
+    x = ecg_high_low_filter(x, fs, low, high)
     if notch is not None:
-        x = Notch_Filter(x, fs, notch, 1.0)
-    x, *_ = Isoline_Correction(x)
+        x = _notch_filter(x, fs, notch, 1.0)
+    x, *_ = isoline_correction(x)
     return _restore(x, sig.ndim == 1)
 
 
@@ -291,7 +293,7 @@ def annotate(
             ``"PQRS"``, ``"QRST"``, ``"P"``, ``"T"``, ``"PT"``. Only the columns of the flagged
             waves are populated; the rest stay "not detected".
         reference: a precomputed consensus FPT. When given, every lead's R peaks are re-checked
-            against it (``Check_R_Peaks_Multi``) instead of detected from scratch, and the first
+            against it (``check_r_peaks``) instead of detected from scratch, and the first
             beat-sync is skipped. Pass an :class:`FPT` so it goes through the safe adapter.
         verbose: let the detectors' MATLAB-style progress prints through (off by default).
 
@@ -314,7 +316,7 @@ def annotate(
     extra: tuple[object, ...] = (waves,) if reference is None else (waves, reference.to_matlab())
 
     with _maybe_quiet(verbose):
-        multichannel, cell = Annotate_ECG_Multi(sig, fs, *extra)
+        multichannel, cell = annotate_multi(sig, fs, *extra)
 
     return Annotation(
         consensus=FPT.from_matlab(multichannel),
@@ -327,7 +329,7 @@ def annotate(
 
 
 class PShape(IntEnum):
-    """The P-wave morphology labels of ``Get_P_Morphology`` -- sign is polarity, magnitude shape.
+    """The P-wave morphology labels of ``p_morphology_core`` -- sign is polarity, magnitude shape.
 
     Magnitude 1/2/3 is monophasic / biphasic / M-shaped (notched); ``0`` means no shape could be
     determined. These are exactly the integer values stored in :attr:`PMorphology.labels`, so
@@ -379,5 +381,5 @@ def p_morphology(
     sig = _as_signal(signal)
     tables = [lead.to_matlab() for lead in annotation.leads]
     with _maybe_quiet(verbose):
-        pmorph, peaks = Get_P_Morphology(sig, fs, tables)
+        pmorph, peaks = p_morphology_core(sig, fs, tables)
     return PMorphology(labels=np.asarray(pmorph).astype(np.int64), peaks=list(peaks))

@@ -1,4 +1,4 @@
-"""Stage 7 -- ``T_Detection``.
+"""Stage 7 -- ``detect_t``.
 
 The gate has six parts. R3c severed it from the MATLAB goldens: the corpus checkpoint sweep
 (part 1) and the `fixed`-arm counts (part 3) still read the gitignored Tier-2 ``deep`` tree and
@@ -21,8 +21,8 @@ borrow -- are recorded in ``register.toml`` (see
 5. **The tripwires.** Three invariants that keep `:326`/`:365`'s unguarded ``pos_neg(end)``
    dead. Break any one and dead code becomes a live IndexError.
 6. **Tier 1 + the end-to-end path** -- real oracle leads at every committed rate (structural
-   well-formedness + a frozen self-pin), and ``Annotate_ECG_Multi(..., 'QRST')`` on the 2-lead
-   records where B35's Sync_Beats-twice interaction lives.
+   well-formedness + a frozen self-pin), and ``annotate_multi(..., 'QRST')`` on the 2-lead
+   records where B35's sync_beats-twice interaction lives.
 """
 
 from __future__ import annotations
@@ -35,9 +35,8 @@ import pytest
 
 from ecgdeli._errors import MatlabIndexError, MatlabUndefinedError
 from ecgdeli._fidelity import fidelity, only_fix
-from ecgdeli._matlab.processing import Annotate_ECG_Multi, QRS_Detection
-from ecgdeli._matlab.processing.t_detection import (
-    T_Detection,
+from ecgdeli.core.processing import annotate_multi, detect_qrs
+from ecgdeli.core.processing.t_detection import (
     _delineate,
     _isoline,
     _prefilter,
@@ -46,6 +45,7 @@ from ecgdeli._matlab.processing.t_detection import (
     _tpeak,
     _tpos,
     _wavelet,
+    detect_t,
 )
 from tests._synth import base_ecg, real_ecg
 from tests.conftest import GOLDEN_FULL_DIR, register
@@ -58,8 +58,8 @@ TAGS = ("wavelet", "tpos", "isopos_raw", "isopos", "mpsp", "ttype", "tpeak", "de
 #: **Stage 7's one tolerance deviation**, and it is confined to the two float arrays that come
 #: out of `:65-72`.
 #:
-#: T's input is not a filtered signal, it is a *composition* of five: Remove_PQRS, then
-#: ECG_High_Low_Filter(0.3, 20), then TWO ECG_Baseline_Removal passes (median windows + a
+#: T's input is not a filtered signal, it is a *composition* of five: remove_pqrs, then
+#: ecg_high_low_filter(0.3, 20), then TWO ecg_baseline_removal passes (median windows + a
 #: pchip spline), then a subtraction. Each is exact in isolation -- Stage 2 measured the
 #: filters at 7.0e-13 and Stage 6 measured `replaced_signal` at 2.2e-16 -- but the cascade
 #: accumulates, and the 0.3 Hz high-pass corner is low enough that its edge transient is long.
@@ -88,22 +88,22 @@ def _leads(record: str) -> list[Path]:
 
 
 def _load_ckpts(lead: Path) -> dict[str, Any] | None:
-    d = lead / "T_Detection"
+    d = lead / "detect_t"
     if not (d / "T_Detection__exit.npz").exists():
         return None
     return {t: np.load(d / f"T_Detection__{t}.npz") for t in TAGS}
 
 
 def _inputs(g: dict[str, Any]) -> tuple[np.ndarray, float, np.ndarray]:
-    """MATLAB's own inputs to ``T_Detection``, recovered from the banked checkpoints.
+    """MATLAB's own inputs to ``detect_t``, recovered from the banked checkpoints.
 
     ``signal_prefiltered`` (`:64`) is the raw input, saved before `:65` overwrites it.
 
     The **FPT** is reconstructed from ``@exit`` by zeroing columns 9-12, which is exact
-    because ``T_Detection`` writes only those four columns and never changes the row count.
+    because ``detect_t`` writes only those four columns and never changes the row count.
 
     Do **not** be tempted to read it from ``QRS_Detection__exit`` instead.
-    ``Annotate_ECG_Multi.m:117`` runs ``Sync_Beats`` **before** `:128` calls ``T_Detection``,
+    ``Annotate_ECG_Multi.m:117`` runs ``sync_beats`` **before** `:128` calls ``detect_t``,
     so the table T is handed is the *synced* one, not the per-lead detector's output. They
     differ (Stage 5, B35: the cross-channel median row is fabricated for missed beats), and
     the sweep would fail for a reason that has nothing to do with this stage.
@@ -226,7 +226,7 @@ def test_every_checkpoint_matches_on_every_corpus_lead(record: str) -> None:
         assert _exact(got["TON_vector"], g["delineate"]["TON_vector"]), f"TON {who}"
         assert _exact(got["TOFF_vector"], g["delineate"]["TOFF_vector"]), f"TOFF {who}"
 
-        out = T_Detection(sig, fs, fpt)
+        out = detect_t(sig, fs, fpt)
         want = np.asarray(g["exit"]["FPT"], dtype=np.float64)
         assert _exact(out[:, 8:12], want[:, 8:12]), f"FPT cols 9-12 {who}"
 
@@ -280,7 +280,7 @@ def test_b19_deletes_the_head_and_shifts_the_array_into_a_crash() -> None:
 
     # MATLAB threw MATLAB:badsubscript at T_Detection.m:308; the port reproduces the crash.
     with pytest.raises(MatlabIndexError) as exc:
-        T_Detection(sig, fs, fpt)
+        detect_t(sig, fs, fpt)
     assert exc.value.identifier == "MATLAB:badsubscript"
 
 
@@ -315,7 +315,7 @@ def test_b19_interpolation_arm_and_the_only_dIso_ever_observed() -> None:
     assert _exact(got_raw, raw)
     assert _exact(got_rep, rep), "the :201-202 interpolation diverged"
 
-    out = T_Detection(sig, fs, fpt)
+    out = detect_t(sig, fs, fpt)
     want = np.array(
         [[1373, 1716, 1839, 1906], [4302, 4574, 4697, 4764], [7799, 8567, 8691, 8758],
          [10075, 10119, 10175, 10227], [13341, 13652, 13777, 13846],
@@ -333,7 +333,7 @@ def test_b13_stale_tail_corrupts_the_isoline() -> None:
     absolute positions can.
 
     It fires on **0 of 1849** corpus lead-records, and not by luck: `:67` low-passes at 20 Hz
-    (capping crossing density at ~40/s) while ``Check_Small_RR`` floors RR at 250 ms, so over
+    (capping crossing density at ~40/s) while ``check_small_rr`` floors RR at 250 ms, so over
     26,725 corpus beats the closest approach is **-54 samples**. The door is FPT column 4,
     which nothing upstream polices. Onsets 3500/3516 (column 4) put beat 4's window at
     ``[3500, 3516]``; MATLAB's ``isoPosition(3)`` lands on **3517**, one past it.
@@ -374,7 +374,7 @@ def test_b13_second_face_equal_onsets_throw_undefined() -> None:
          [0, 0, 0, 7970, 7980, 8000, 8020, 8030, 0, 0, 0, 0, 0]]
     )  # fmt: skip
     with pytest.raises(MatlabUndefinedError) as exc:
-        T_Detection(sig, fs, fpt)
+        detect_t(sig, fs, fpt)
     assert exc.value.identifier == "MATLAB:UndefinedFunction"
 
 
@@ -407,12 +407,12 @@ def test_the_unregistered_crash_paths(probe: str) -> None:
       ``1x0``: it has no column 1, and ``X(index,1)`` throws. A single-beat FPT (and a
       two-beat one) dies here. Nothing upstream pre-empts it, unlike B41.
 
-    Each is reachable through ``Annotate_ECG_Multi(..., 'T')`` with a caller-supplied FPT; MATLAB
+    Each is reachable through ``annotate_multi(..., 'T')`` with a caller-supplied FPT; MATLAB
     throws ``MATLAB:badsubscript`` and the port reproduces it.
     """
     sig, fs, fpt = _on_base(_CRASH_ROWS[probe])
     with pytest.raises(MatlabIndexError) as exc:
-        T_Detection(sig, fs, fpt)
+        detect_t(sig, fs, fpt)
     assert exc.value.identifier == "MATLAB:badsubscript"
 
 
@@ -442,7 +442,7 @@ def test_degenerate_beat_counts(n: int) -> None:
         for k in range(n)
     ]  # fmt: skip
     sig, fs, fpt = _on_base(rows)
-    out = T_Detection(sig, fs, fpt)
+    out = detect_t(sig, fs, fpt)
     want_cols, tt_is_nan = _DEGENERATE[n]
     assert _exact(out[:, 8:12], np.array(want_cols))
 
@@ -460,7 +460,7 @@ def test_degenerate_beat_counts(n: int) -> None:
     "key", ["b15_fs200_crash", "t_negative_cascade_branch5", "b23_check_t_wave_guard_noop"]
 )
 def test_the_oracle_invisible_branches_are_recorded(key: str) -> None:
-    """Three T_Detection facts that no committed test can execute -- recorded, not evaporated.
+    """Three detect_t facts that no committed test can execute -- recorded, not evaporated.
 
     Their MATLAB witnesses lived in ``goldens/stage7`` and were deleted in R3c; each needs an
     input the surviving R0 oracle cannot supply, so the finding is preserved in
@@ -476,7 +476,7 @@ def test_the_oracle_invisible_branches_are_recorded(key: str) -> None:
     * ``t_negative_cascade_branch5`` -- ``_cascade_negative``'s branch 5 (the "dead,
       symmetrically" ``pos_pos[-1]`` return) is reached by **0 of 8** oracle records; only
       ``qtdb__sel104`` lead 01 (a non-oracle record) ever did.
-    * ``b23_check_t_wave_guard_noop`` -- borrowing ``Check_T_Wave``'s ``isempty(MP_plus)`` guard
+    * ``b23_check_t_wave_guard_noop`` -- borrowing ``check_t_wave``'s ``isempty(MP_plus)`` guard
       as the B23 fix is a no-op: on all 178 NaN leads ``MP`` is 0x2, so the guard's own
       ``median(MP(:,1))`` fallback is NaN again (a 4th unreachable block). The real door is the
       ``length(Ind_QRS_normal) < 2`` test *before* the ``:220`` trim -- what ``fixed`` repairs.
@@ -500,7 +500,7 @@ def test_the_stage7_fixtures_are_the_only_thing_that_reaches_these_branches() ->
     n = 0
     for rec in DEEP_RECORDS:
         for lead in _leads(rec):
-            d = lead / "T_Detection"
+            d = lead / "detect_t"
             f = d / "T_Detection__isopos.npz"
             if not f.exists():
                 continue
@@ -527,7 +527,7 @@ def test_each_fixed_arm_moves_at_least_one_lead() -> None:
     """`fixed` mode has no goldens and never can -- so pin what each arm actually *does*.
 
     The counts are the point. A `fixed` arm that changes nothing is not a fix, it is a
-    comment -- the cautionary tale is B23's ``Check_T_Wave`` guard borrow, a no-op recorded in
+    comment -- the cautionary tale is B23's ``check_t_wave`` guard borrow, a no-op recorded in
     ``register.toml`` (``b23_check_t_wave_guard_noop``, see
     :func:`test_the_oracle_invisible_branches_are_recorded`).
     """
@@ -581,7 +581,7 @@ def test_fixed_mode_never_raises_on_the_corpus() -> None:
                 continue
             sig, fs, fpt = _inputs(g)
             with fidelity("fixed"):
-                out = T_Detection(sig, fs, fpt)
+                out = detect_t(sig, fs, fpt)
             assert out.shape == fpt.shape
 
 
@@ -602,7 +602,7 @@ def test_the_two_prunes_share_a_bound() -> None:
     Give the two prunes different bounds and the crash becomes live. This test reads the
     source, because that is the only place the invariant is expressed.
     """
-    src = Path("src/ecgdeli/_matlab/processing/t_detection.py").read_text()
+    src = Path("src/ecgdeli/core/processing/t_detection.py").read_text()
     assert "I_ext_pos = I_ext_pos[~(I_ext_pos + tpos - L_width - b11 > bound)]" in src
     assert "I_ext_neg = I_ext_neg[~(I_ext_neg + tpos - L_width - b11 > bound)]" in src
     assert src.count("bound = ") == 2, (
@@ -639,7 +639,7 @@ def test_dx_is_nan_free() -> None:
 
     ``[0 1 0 NaN 0 1 0]`` has two peaks and no valley under both MATLAB and SciPy.
     """
-    from ecgdeli._matlab.processing.t_detection import _wavelet as w
+    from ecgdeli.core.processing.t_detection import _wavelet as w
 
     sig, fs, fpt = _on_base(
         [[0, 0, 0, 970 + k * 1000, 980 + k * 1000, 1000 + k * 1000,
@@ -656,14 +656,14 @@ def test_dx_is_nan_free() -> None:
 # ======================================================================================
 
 
-# Real oracle leads spanning the committed rates. T_Detection needs an input FPT; the pipeline
-# builds it with QRS_Detection, so drive it the same way (self-detected FPT).
+# Real oracle leads spanning the committed rates. detect_t needs an input FPT; the pipeline
+# builds it with detect_qrs, so drive it the same way (self-detected FPT).
 _TIER1_RECORDS = ["qtdb__sel100", "incartdb__I01", "mitdb__106", "ludb__data_1"]  # 250/257/360/500
 
 
 def _qrst_fpt(x: np.ndarray, fs: float) -> np.ndarray:
     """The per-lead QRS FPT the T detector consumes, exactly as ``annotate`` builds it."""
-    return QRS_Detection(x, fs)
+    return detect_qrs(x, fs)
 
 
 @pytest.mark.parametrize("record", _TIER1_RECORDS)
@@ -671,7 +671,7 @@ def test_tier1_real_leads_are_well_formed(record: str) -> None:
     """Real leads at 250 / 257 / 360 / 500 Hz, committed, running in CI on every push.
 
     Off the frozen-vector net (that is ``test_regression``'s job) and onto a structural
-    contract: on every lead with enough beats, ``T_Detection`` fills the four T columns (9-12)
+    contract: on every lead with enough beats, ``detect_t`` fills the four T columns (9-12)
     inside the signal and leaves the eight QRS columns untouched. It exercises the wavelet, the
     polarity vote, the peak refinement and the delineation transitively, across all the
     committed rates. (This no longer reaches ``_cascade_negative`` branch 5 -- recorded as
@@ -684,12 +684,12 @@ def test_tier1_real_leads_are_well_formed(record: str) -> None:
         fpt = _qrst_fpt(x, fs)
         if fpt.shape[0] < 3:
             continue
-        out = T_Detection(x, fs, fpt)
+        out = detect_t(x, fs, fpt)
         assert out.shape == fpt.shape, f"{record} lead {lead}: row count changed"
         tcols = out[:, 8:12]
         assert np.count_nonzero(tcols) > 0, f"{record} lead {lead}: no T columns filled"
         # Non-negative and finite; the final beat's T offset may extrapolate a little past the
-        # record end (T_Detection does not clip, unlike Check_T_Wave), so allow ~1 s of overrun
+        # record end (detect_t does not clip, unlike check_t_wave), so allow ~1 s of overrun
         # -- enough to tolerate the edge, tight enough to catch a sign flip or gross overflow.
         assert np.all(np.isfinite(tcols)), f"{record} lead {lead}: non-finite T position"
         assert np.all(tcols >= 0) and np.all(tcols <= x.size + fs), "T positions out of range"
@@ -704,7 +704,7 @@ def test_tier1_matches_its_frozen_output_on_one_lead() -> None:
     """
     sig, fs = real_ecg("ludb__data_1")
     x = sig[:, 0]
-    out = T_Detection(x, fs, _qrst_fpt(x, fs))
+    out = detect_t(x, fs, _qrst_fpt(x, fs))
     want = np.array(
         [[110, 180, 264, 298], [734, 773, 842, 878], [1415, 1456, 1523, 1559],
          [2072, 2112, 2179, 2213], [2715, 2754, 2822, 2858], [3387, 3427, 3494, 3528],
@@ -717,13 +717,13 @@ def test_t_detection_writes_only_columns_9_to_12() -> None:
     """The invariant the whole Tier-2 sweep rests on.
 
     The 1849-lead sweep reconstructs MATLAB's input FPT from the ``@exit`` checkpoint by zeroing
-    columns 9-12 (:func:`_inputs`). That is only exact if ``T_Detection`` touches nothing else
+    columns 9-12 (:func:`_inputs`). That is only exact if ``detect_t`` touches nothing else
     and never changes the row count. If this fails, the sweep is measuring the wrong thing.
     """
     sig, fs = real_ecg("ludb__data_1")
     x = sig[:, 0]
     fpt = _qrst_fpt(x, fs)
-    out = T_Detection(x, fs, fpt)
+    out = detect_t(x, fs, fpt)
     assert out.shape == fpt.shape
     untouched = [0, 1, 2, 3, 4, 5, 6, 7, 12]
     np.testing.assert_array_equal(out[:, untouched], fpt[:, untouched])
@@ -731,12 +731,12 @@ def test_t_detection_writes_only_columns_9_to_12() -> None:
 
 @pytest.mark.parametrize("record", ["edb__e0103", "mitdb__106"])  # 2-lead, 250 / 360 Hz
 def test_annotate_ecg_multi_qrst_end_to_end(record: str) -> None:
-    """``Annotate_ECG_Multi(..., 'QRST')`` -- both outputs, on 2-lead records that disagree.
+    """``annotate_multi(..., 'QRST')`` -- both outputs, on 2-lead records that disagree.
 
     E24: a clean 12-lead record cannot see B35 (every lead sees every beat, so the fabricated
     cross-channel median row never fires). The 2-lead records are where leads genuinely
-    disagree -- and on this path ``Sync_Beats`` runs **twice**, before and after
-    ``T_Detection``, so a fabricated row is fed to the T detector on one lead and not another.
+    disagree -- and on this path ``sync_beats`` runs **twice**, before and after
+    ``detect_t``, so a fabricated row is fed to the T detector on one lead and not another.
 
     The *numeric* parity of this path is gated by ``test_regression`` (``characterize`` runs
     ``annotate(waves="all")``, a superset of ``"QRST"``, per-lead + consensus, both modes, on
@@ -745,7 +745,7 @@ def test_annotate_ecg_multi_qrst_end_to_end(record: str) -> None:
     contract and one frozen self-pin on ``edb__e0103``.
     """
     sig, fs = real_ecg(record)
-    mc, cell = Annotate_ECG_Multi(sig, fs, "QRST")
+    mc, cell = annotate_multi(sig, fs, "QRST")
 
     assert len(cell) == sig.shape[1]
     assert mc.shape[1] == 13

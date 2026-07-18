@@ -35,7 +35,7 @@ ATTRIB = REPO / "tests" / "ATTRIBUTION.md"
 
 SECONDS = 5
 
-#: How many leads to keep. The multi-lead snippets are what exercise Sync_Beats
+#: How many leads to keep. The multi-lead snippets are what exercise sync_beats
 #: and FPT_MultiChannel; everything else needs one lead and no more.
 MULTILEAD_DBS = {"ptbxl", "ludb", "incartdb"}
 N_MULTILEAD = 3

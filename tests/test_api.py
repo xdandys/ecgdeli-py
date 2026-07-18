@@ -18,8 +18,8 @@ from scipy.io import loadmat
 
 import ecgdeli
 from ecgdeli import FPT, Annotation, PMorphology, Wave
-from ecgdeli._matlab.filtering import ECG_High_Low_Filter, Isoline_Correction, Notch_Filter
-from ecgdeli._matlab.processing import Annotate_ECG_Multi, Get_P_Morphology
+from ecgdeli.core.filtering import ecg_high_low_filter, isoline_correction, notch_filter
+from ecgdeli.core.processing import annotate_multi, p_morphology_core
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EXAMPLE_MAT = REPO_ROOT / "porting" / "original" / "Example" / "s0273lre_signal.mat"
@@ -46,27 +46,27 @@ def annotation(filtered: npt.NDArray[np.float64]) -> Annotation:
 
 
 def test_filter_ecg_equals_the_reference_chain(raw: npt.NDArray[np.float64]) -> None:
-    """filter_ecg(raw, fs) is exactly ECG_High_Low_Filter -> Notch_Filter -> Isoline_Correction."""
-    x = ECG_High_Low_Filter(raw, FS, 1.0, 40.0)
-    x = Notch_Filter(x, FS, 50.0, 1.0)
-    manual = Isoline_Correction(x)[0]
+    """filter_ecg(raw, fs) is exactly ecg_high_low_filter -> notch_filter -> isoline_correction."""
+    x = ecg_high_low_filter(raw, FS, 1.0, 40.0)
+    x = notch_filter(x, FS, 50.0, 1.0)
+    manual = isoline_correction(x)[0]
     np.testing.assert_array_equal(ecgdeli.filter_ecg(raw, FS), manual)
 
 
 def test_filter_ecg_notch_none_skips_the_notch(raw: npt.NDArray[np.float64]) -> None:
-    x = ECG_High_Low_Filter(raw, FS, 1.0, 40.0)
-    manual = Isoline_Correction(x)[0]
+    x = ecg_high_low_filter(raw, FS, 1.0, 40.0)
+    manual = isoline_correction(x)[0]
     np.testing.assert_array_equal(ecgdeli.filter_ecg(raw, FS, notch=None), manual)
 
 
 def test_filter_ecg_baseline_prepends_removal(raw: npt.NDArray[np.float64]) -> None:
     """baseline=True must change the result and match a manual baseline-first chain."""
-    from ecgdeli._matlab.filtering import ECG_Baseline_Removal
+    from ecgdeli.core.filtering import ecg_baseline_removal
 
-    x, _ = ECG_Baseline_Removal(raw, FS, 1.0, 0.5)
-    x = ECG_High_Low_Filter(x, FS, 1.0, 40.0)
-    x = Notch_Filter(x, FS, 50.0, 1.0)
-    manual = Isoline_Correction(x)[0]
+    x, _ = ecg_baseline_removal(raw, FS, 1.0, 0.5)
+    x = ecg_high_low_filter(x, FS, 1.0, 40.0)
+    x = notch_filter(x, FS, 50.0, 1.0)
+    manual = isoline_correction(x)[0]
     np.testing.assert_array_equal(ecgdeli.filter_ecg(raw, FS, baseline=True), manual)
     assert not np.array_equal(ecgdeli.filter_ecg(raw, FS), manual)
 
@@ -88,7 +88,7 @@ def test_annotate_introduces_no_shift(
     filtered: npt.NDArray[np.float64], annotation: Annotation
 ) -> None:
     """The facade's FPTs equal FPT.from_matlab of the raw core output -- cell for cell (D4)."""
-    multichannel, cell = Annotate_ECG_Multi(filtered, FS)
+    multichannel, cell = annotate_multi(filtered, FS)
     assert annotation.consensus == FPT.from_matlab(multichannel)
     assert annotation.n_leads == len(cell)
     for got, table in zip(annotation.leads, cell, strict=True):
@@ -126,7 +126,7 @@ def test_reference_routes_through_check_r_peaks(
     """Passing a precomputed FPT matches the core's supplied-FPT path, wrapped."""
     ref = annotation.consensus
     ann = ecgdeli.annotate(filtered, FS, reference=ref)
-    multichannel, cell = Annotate_ECG_Multi(filtered, FS, "all", ref.to_matlab())
+    multichannel, cell = annotate_multi(filtered, FS, "all", ref.to_matlab())
     assert ann.consensus == FPT.from_matlab(multichannel)
     for got, table in zip(ann.leads, cell, strict=True):
         assert got == FPT.from_matlab(table)
@@ -166,7 +166,7 @@ def test_p_morphology_matches_core(raw: npt.NDArray[np.float64], annotation: Ann
     assert morph.labels.shape == (annotation.n_beats, annotation.n_leads)
     assert set(np.unique(morph.labels)).issubset({-3, -2, -1, 0, 1, 2, 3})
 
-    pmorph, _ = Get_P_Morphology(raw, FS, [lead.to_matlab() for lead in annotation.leads])
+    pmorph, _ = p_morphology_core(raw, FS, [lead.to_matlab() for lead in annotation.leads])
     np.testing.assert_array_equal(morph.labels, pmorph.astype(np.int64))
 
 

@@ -1,6 +1,6 @@
-"""Stage 11 -- ``Get_P_Morphology``.
+"""Stage 11 -- ``p_morphology_core``.
 
-``Get_P_Morphology`` runs in the pipeline (``ecgdeli.p_morphology``), so its end-to-end output
+``p_morphology_core`` runs in the pipeline (``ecgdeli.p_morphology``), so its end-to-end output
 -- the PMorph labels and Peaks -- is pinned by ``test_regression.py`` on real records, both
 fidelity modes. What is isolated here is the classification cascade's branch coverage (a record
 that reaches every label), the FIR low-pass path, and B27: both low-pass filters hardcode
@@ -17,16 +17,16 @@ import numpy.typing as npt
 
 import ecgdeli
 from ecgdeli._fidelity import fidelity
-from ecgdeli._matlab.processing import get_p_morphology as GPM  # noqa: N812
-from ecgdeli._matlab.processing._fir_taps import design_lowpass_fir, matlab_taps
-from ecgdeli._matlab.processing.get_p_morphology import Get_P_Morphology
+from ecgdeli.core.processing import get_p_morphology as GPM  # noqa: N812
+from ecgdeli.core.processing._fir_taps import design_lowpass_fir, matlab_taps
+from ecgdeli.core.processing.get_p_morphology import p_morphology_core
 from tests._synth import real_ecg
 
 
 def _pipeline_fpt(
     record_id: str,
 ) -> tuple[npt.NDArray[np.float64], float, list[npt.NDArray[np.float64]]]:
-    """A real signal and the per-lead 1-based FPT cell ``Get_P_Morphology`` consumes -- built
+    """A real signal and the per-lead 1-based FPT cell ``p_morphology_core`` consumes -- built
     exactly as ``ecgdeli.p_morphology`` builds it (``lead.to_matlab()`` per lead).
     """
     sig, fs = real_ecg(record_id)
@@ -44,7 +44,7 @@ def test_the_classification_cascade_reaches_every_label() -> None:
     sig, fs, fpt = _pipeline_fpt("incartdb__I01")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", UserWarning)
-        pmorph, _peaks = Get_P_Morphology(sig, fs, fpt)
+        pmorph, _peaks = p_morphology_core(sig, fs, fpt)
     labels = set(np.unique(pmorph.astype(int)).tolist())
     assert {-3, -2, -1, 1, 2, 3} <= labels, f"a branch is unreached: {sorted(labels)}"
 
@@ -54,7 +54,7 @@ def test_get_p_morphology_is_well_formed() -> None:
     sig, fs, fpt = _pipeline_fpt("ludb__data_1")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", UserWarning)
-        pmorph, peaks = Get_P_Morphology(sig, fs, fpt)
+        pmorph, peaks = p_morphology_core(sig, fs, fpt)
     assert pmorph.shape == (fpt[0].shape[0], len(fpt))
     assert len(peaks) == len(fpt)
     for lead in peaks:
@@ -75,7 +75,7 @@ def test_the_low_pass_actually_filters() -> None:
 def test_the_pinned_taps_are_the_two_filters_the_whole_toolbox_has() -> None:
     """★ The highest-leverage constants in the project, and the shape of what they buy.
 
-    ``Get_P_Morphology`` hardcodes ``'SampleRate', 1000`` (B27) and ``lpfrequency`` only ever
+    ``p_morphology_core`` hardcodes ``'SampleRate', 1000`` (B27) and ``lpfrequency`` only ever
     takes 15 or 45. So there are **exactly two** FIR tap vectors in the entire toolbox --
     identical for every record at every sample rate. PORTING-PLAN §9 named reproducing MATLAB's
     equiripple design as the project's top-severity technical risk; these 925 numbers retired it,

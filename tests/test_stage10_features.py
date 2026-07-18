@@ -1,4 +1,4 @@
-"""Stage 10 -- ``ExtractAmplitudeFeaturesFromFPT`` / ``ExtractIntervalFeaturesFromFPT``.
+"""Stage 10 -- ``extract_amplitude_features`` / ``extract_interval_features``.
 
 Both feature functions are off the hot path (only ``Annotate_ExampleECG.m`` calls them). The
 interval features feed ``ecgdeli.annotate(...).intervals()``, so ``test_regression`` exercises
@@ -15,13 +15,13 @@ import pytest
 
 import ecgdeli
 from ecgdeli._fidelity import fidelity
-from ecgdeli._matlab.processing import (
-    Annotate_ECG_Multi,
-    ExtractAmplitudeFeaturesFromFPT,
-    ExtractIntervalFeaturesFromFPT,
-)
-from ecgdeli._matlab.processing.extract_interval_features_from_fpt import _STRICT_FACTOR
 from ecgdeli.compat import maxk, mink
+from ecgdeli.core.processing import (
+    annotate_multi,
+    extract_amplitude_features,
+    extract_interval_features,
+)
+from ecgdeli.core.processing.extract_interval_features_from_fpt import _STRICT_FACTOR
 from tests._synth import real_ecg
 
 
@@ -35,7 +35,7 @@ def _pipeline(
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", UserWarning)
         x = ecgdeli.filter_ecg(sig, fs)
-        mc, cell = Annotate_ECG_Multi(x, fs)
+        mc, cell = annotate_multi(x, fs)
     return x, mc, cell
 
 
@@ -50,8 +50,8 @@ def test_features_are_well_formed() -> None:
     """
     x, mc, cell = _pipeline("ludb__data_1")
     n_beats = mc.shape[0]
-    amp = ExtractAmplitudeFeaturesFromFPT(cell, x)
-    lw, sy = ExtractIntervalFeaturesFromFPT(cell, mc)
+    amp = extract_amplitude_features(cell, x)
+    lw, sy = extract_interval_features(cell, mc)
     assert amp.shape == (12, n_beats, 5)
     assert lw.shape == (12, n_beats, 7)
     assert sy.shape == (n_beats, 8)
@@ -69,9 +69,9 @@ def test_b25_both_arms() -> None:
     is pinned to the number of finite non-zero interval entries (E34: pin the count, not ``>0``).
     """
     _x, mc, cell = _pipeline("ptbdb__patient104_s0306lre")  # 1000 Hz -> correct factor is 1
-    lw_m, sy_m = ExtractIntervalFeaturesFromFPT(cell, mc)  # matlab: factor 2
+    lw_m, sy_m = extract_interval_features(cell, mc)  # matlab: factor 2
     with fidelity("fixed"):
-        lw_f, sy_f = ExtractIntervalFeaturesFromFPT(cell, mc, samplerate=1000.0)  # fixed: factor 1
+        lw_f, sy_f = extract_interval_features(cell, mc, samplerate=1000.0)  # fixed: factor 1
 
     finite = np.isfinite(lw_m) & (lw_m != 0)
     np.testing.assert_allclose(lw_f[finite], lw_m[finite] / 2.0)  # every duration halves
@@ -91,11 +91,11 @@ def test_b25_fixed_requires_samplerate() -> None:
     cell = [np.zeros((2, 13)), np.zeros((2, 13))]
     mc = np.zeros((2, 13))
     with fidelity("fixed"), pytest.raises(ValueError, match="samplerate"):
-        ExtractIntervalFeaturesFromFPT(cell, mc)
+        extract_interval_features(cell, mc)
 
 
 def test_column_13_is_always_zero() -> None:
-    """B37 is unexercisable: column 13 is hard-coded to 0 in ``Sync_Beats``, so permuting it is
+    """B37 is unexercisable: column 13 is hard-coded to 0 in ``sync_beats``, so permuting it is
     the identity. Pin the reason -- if a class ever lands in column 13, this bites.
     """
     _x, mc, cell = _pipeline("ludb__data_1")
@@ -110,7 +110,7 @@ def test_column_13_is_always_zero() -> None:
 
 
 def test_b34_b35_artifacts_flow_into_features_unmasked() -> None:
-    """Negative control: the port must NOT silently drop ``Sync_Beats``'s sentinels/fabrications.
+    """Negative control: the port must NOT silently drop ``sync_beats``'s sentinels/fabrications.
 
     Lead 2 carries a ``0`` P peak (col 2): the amplitude clamp must read sample 1, and the
     leadwise P-wave duration must be ``2*(0-0) = 0``, not NaN or a dropped beat.
@@ -120,10 +120,10 @@ def test_b34_b35_artifacts_flow_into_features_unmasked() -> None:
     missed[0, 0:3] = 0.0  # P on/peak/off all "not detected"
     signal = np.arange(1, 401, dtype=float).reshape(-1, 2)  # sample 1 (1-based) -> signal[0]
 
-    amp = ExtractAmplitudeFeaturesFromFPT([good, missed], signal)
+    amp = extract_amplitude_features([good, missed], signal)
     assert amp[1, 0, 0] == signal[0, 1], "B34/B35: 0 P-peak clamped to sample 1, read as a value"
 
-    lw, _ = ExtractIntervalFeaturesFromFPT([good, missed], good)
+    lw, _ = extract_interval_features([good, missed], good)
     assert lw[1, 0, 0] == 0.0, "B34/B35: missed P gives a 0 duration, not NaN or a dropped beat"
 
 
@@ -131,7 +131,7 @@ def test_amplitude_accepts_a_1d_signal() -> None:
     """A single lead handed as a 1-D vector is one column (``.m:52`` reads ``size(signal,2)``)."""
     fpt = np.array([[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 0]], dtype=float)
     signal = np.arange(1.0, 21.0)  # 1-D, 20 samples
-    amp = ExtractAmplitudeFeaturesFromFPT([fpt], signal)
+    amp = extract_amplitude_features([fpt], signal)
     assert amp.shape == (12, 1, 5)
     assert amp[0, 0, 2] == signal[5]  # R peak at 1-based index 6 -> signal[5]
 

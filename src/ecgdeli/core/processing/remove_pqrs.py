@@ -1,0 +1,138 @@
+"""Port of ``ECG_Processing/Remove_PQRS.m``.
+
+Blanks P wave and QRS complex with a sigmoid ramp, leaving only the T waves behind.
+
+Two load-bearing quirks vs remove_qrs_single: the baseline block is live here (and its
+second ecg_baseline_removal is fed the BASELINE the first produced, not the signal), and
+the sigmoid spans [-6, 6] not [-7, 7]. And the vectorising trap: ``y1``/``y2`` are means of
+window samples read from ``replaced_signal`` while it is mutated in place, so beat i's
+anchors can sit on samples beat i-1 already blanked. The loop must stay sequential.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+from numpy.typing import ArrayLike
+
+from ecgdeli._errors import MatlabError
+from ecgdeli.compat import F64, mlinspace, mround
+from ecgdeli.core.filtering import ecg_baseline_removal
+
+#: remove_qrs_single uses [-7, 7]. Not interchangeable.
+_SIGMOID_SPAN = 6.0
+
+#: The two median-filter windows, in seconds, and the overlap they share.
+_BASELINE_W1 = 750e-3
+_BASELINE_W2 = 2.0
+_BASELINE_OVERLAP = 0.75
+
+
+def remove_pqrs(signal: ArrayLike, samplerate: float, FPT: ArrayLike) -> tuple[F64, F64]:
+    """Replace every P wave and QRS complex with a sigmoid ramp.
+
+    Reads FPT columns 6 (R peak) and 7 (S peak) only.
+
+    Args:
+        signal: One lead. MATLAB accepts a row or a column (``isvector``, no transpose) --
+            but a row vector never survives baseline removal, see Raises.
+        samplerate: In Hz.
+        FPT: The N x 13 fiducial point table, 1-based.
+
+    Returns:
+        ``(replaced_signal, intervalSigmoid)``. The signal is baseline-removed as well as
+        blanked -- the function does that itself, which is why detect_t ends up doing it
+        twice. ``intervalSigmoid`` is N x 2, the [start, end] of each beat's ramp, 1-based.
+
+    Raises:
+        ValueError: a non-vector signal.
+        MatlabError: a row vector. Baseline removal hands it to ``pchip``, which needs at
+            least two points along the first dimension and gets one
+            (``MATLAB:chckxy:NotEnoughPts``).
+    """
+    sig_in = np.asarray(signal)
+
+    # Cast, then reject a matrix.
+    if sig_in.ndim > 2 or sig_in.size == 0 or (sig_in.ndim == 2 and min(sig_in.shape) != 1):
+        raise ValueError("The input ECG signal must be a vector!")
+
+    # PARITY(B38): `isvector` waves a row vector through and baseline removal kills it.
+    # remove_qrs_single has this block commented out, so a row vector survives there and
+    # corrupts `intervalSigmoid` instead of throwing. Same defect, two symptoms.
+    if sig_in.ndim == 2 and sig_in.shape[0] == 1 and sig_in.size > 1:
+        raise MatlabError(
+            "MATLAB:chckxy:NotEnoughPts",
+            "The first two inputs must have at least two elements.",
+        )
+
+    sig: F64 = np.asarray(sig_in, dtype=np.float64).ravel()
+    fpt = np.asarray(FPT, dtype=np.float64)
+
+    # Two passes -- the second is fed `baseline`, not `signal`: it smooths the first pass's
+    # baseline ESTIMATE with a 2 s window, then subtracts that.
+    _, baseline = ecg_baseline_removal(sig, samplerate, _BASELINE_W1, _BASELINE_OVERLAP)
+    _, baseline = ecg_baseline_removal(
+        np.ravel(baseline), samplerate, _BASELINE_W2, _BASELINE_OVERLAP
+    )
+    sig = sig - np.ravel(baseline)
+
+    replaced_signal: F64 = sig.copy()
+    intervalSigmoid: F64 = np.full((fpt.shape[0], 2), np.nan)
+    n = sig.size
+
+    # Every beat, unlike remove_qrst, which stops one short.
+    for i in range(fpt.shape[0]):
+        R = int(fpt[i, 5])
+
+        # A third of the RR interval before the R peak; for the first beat, a third of its
+        # absolute position, a proxy for an RR it does not have.
+        if i == 0:
+            Remove_L = int(mround(1 / 3 * fpt[i, 5]))
+        else:
+            Remove_L = int(mround(1 / 3 * (fpt[i, 5] - fpt[i - 1, 5])))
+
+        # `~FPT(i,7)` is the "S peak not detected" test -- column 7 carrying the 0 sentinel.
+        # No corpus record reaches it.
+        if not fpt[i, 6]:
+            Remove_R = int(mround(80e-3 * samplerate))
+        else:
+            Remove_R = int(mround(fpt[i, 6] - fpt[i, 5] + 50e-3 * samplerate))
+
+        n1 = int(np.ceil(samplerate * 10e-3))
+        n2 = int(np.ceil(samplerate * 10e-3))
+        # `mlinspace`, not `np.linspace`: the count goes NEGATIVE on a non-monotone R
+        # column, where MATLAB yields an empty ramp and NumPy raises. See compat.
+        xc = mlinspace(-_SIGMOID_SPAN, _SIGMOID_SPAN, Remove_L + Remove_R + 1)
+        c = 1.0 / (1.0 + np.exp(-xc))
+
+        # Every `PQRS` below is read from `replaced_signal` -- the array this loop is
+        # mutating -- so the anchors of a beat whose window overlaps its predecessor's are
+        # taken from already-blanked samples. Sequential by construction. Do not vectorise.
+        if R - Remove_L < 1:
+            # Left clip. Reachable only with the column-6 sentinel on beat 1 (R == 0), or
+            # when the R column steps back on a later beat. No corpus beat reaches it.
+            PQRS = replaced_signal[0 : R + Remove_R]
+            y1 = float(np.mean(PQRS[:n1]))
+            y2 = float(np.mean(PQRS[PQRS.size - n2 :]))
+            # The ramp is RIGHT-aligned -- its tail, not its head, covers the window.
+            replaced_signal[0 : R + Remove_R] = (y2 - y1) * c[c.size - PQRS.size :] + y1
+            intervalSigmoid[i, 0] = 1
+            intervalSigmoid[i, 1] = R + Remove_R
+        elif R + Remove_R > n:
+            # Right clip; the ramp is LEFT-aligned.
+            PQRS = replaced_signal[R - Remove_L - 1 :]
+            y1 = float(np.mean(PQRS[:n1]))
+            y2 = float(np.mean(PQRS[PQRS.size - n2 :]))
+            replaced_signal[R - Remove_L - 1 :] = (y2 - y1) * c[: PQRS.size] + y1
+            intervalSigmoid[i, 0] = R - Remove_L
+            # writes `size(replaced_signal,1)` -- see B38 in the docstring.
+            intervalSigmoid[i, 1] = replaced_signal.size
+        else:
+            # The ordinary window.
+            PQRS = replaced_signal[R - Remove_L - 1 : R + Remove_R]
+            y1 = float(np.mean(PQRS[:n1]))
+            y2 = float(np.mean(PQRS[PQRS.size - n2 :]))
+            replaced_signal[R - Remove_L - 1 : R + Remove_R] = (y2 - y1) * c + y1
+            intervalSigmoid[i, 0] = R - Remove_L
+            intervalSigmoid[i, 1] = R + Remove_R
+
+    return replaced_signal, intervalSigmoid

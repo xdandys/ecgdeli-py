@@ -41,7 +41,7 @@ class MatlabUndefinedError(MatlabError, NameError):
 class MatlabValueError(MatlabError, ValueError):
     """A hand-written ``error('...')`` -- an argument the function rejected on purpose.
 
-    The four ``Annotate_ECG_Multi`` throws in scope call the one-argument form of ``error``,
+    The four ``annotate_multi`` throws in scope call the one-argument form of ``error``,
     which produces an ``MException`` with an **empty identifier**. So these raise with
     ``identifier == ""``, and the message text is the only thing that distinguishes them.
     """

@@ -7,7 +7,7 @@ delineation for P, QRS and T.
 
 **Status: complete (v0.9.0).** All twelve porting stages are done — the full
 filtering and P/QRS/T delineation pipeline, the 0-based public API, and the
-`Get_P_Morphology` feature layer. Parity is validated bit-for-bit against MATLAB
+`p_morphology` feature layer. Parity is validated bit-for-bit against MATLAB
 R2026a across the corpus, and the delineation is validated clinically against the
 QTDB and LUDB cardiologist annotations (see
 [`porting/CLINICAL.md`](porting/CLINICAL.md)). The design decisions are in
@@ -71,7 +71,7 @@ Nothing above needs MATLAB or the network: the Tier-1 goldens are committed. The
 
 ## Layout
 
-The `src/ecgdeli` package layout (the faithful `_matlab/` core, `compat.py`, `fpt.py`) is
+The `src/ecgdeli` package layout (the faithful `core/` transliteration, `compat.py`, `fpt.py`) is
 documented in [`DESIGN.md`](DESIGN.md). The rest of the tree:
 
 ```

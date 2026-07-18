@@ -18,7 +18,7 @@ and it is not an edge case: run ``annotate(..., "QRS")`` and columns 1-3 and 9-1
 zero.
 
 So the conversion is **not a shift**. It is a decode into three explicit states, and the
-encode back. Both directions live here and nowhere else; ``_matlab/`` stays 1-based with
+encode back. Both directions live here and nowhere else; ``core/`` stays 1-based with
 the sentinels intact, which is what every golden compares against.
 
 Two things worth knowing before you read the code:

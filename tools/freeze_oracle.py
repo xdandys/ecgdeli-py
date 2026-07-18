@@ -176,7 +176,7 @@ def characterize(signal: npt.NDArray[np.float64], fs: float, mode: Fidelity) -> 
     """Run the pipeline, capturing a **crash as part of the characterization**.
 
     Some records legitimately throw in ``matlab`` mode -- ECGdeli reproduces MATLAB's own boundary
-    bugs bug-for-bug ("crashes are goldens"), e.g. ``Get_P_Morphology`` indexing off the last
+    bugs bug-for-bug ("crashes are goldens"), e.g. ``p_morphology_core`` indexing off the last
     sample. A refactor that changed *whether* such a record crashes is exactly the kind of drift the
     net must catch, so the crash (exception type + message) is frozen, not dropped. Never raises:
     returns either the output dict or a ``{"raised": True, ...}`` marker.

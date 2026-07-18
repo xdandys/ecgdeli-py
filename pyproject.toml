@@ -56,11 +56,11 @@ src = ["src", "tools", "tests"]
 select = ["E", "F", "I", "N", "UP", "B", "SIM", "NPY", "RUF"]
 
 [tool.ruff.lint.per-file-ignores]
-# The _matlab/ transliteration deliberately mirrors MATLAB's naming so it can be
-# diffed against the source (PORTING-PLAN.md D3). N806 = non-lowercase locals.
-# SIM300 (Yoda) for the same reason: MATLAB writes `D1<Thl1` / `T2>=Th`, and the port
-# keeps the operand order so the comparison diffs line-for-line against the source.
-"src/ecgdeli/_matlab/**" = ["N801", "N802", "N803", "N806", "SIM300"]
+# R5 gave the core idiomatic snake_case function names, so N801/N802 no longer apply.
+# But the arguments (N803) and locals (N806) still mirror MATLAB 1:1 -- `X`, `R_Synced`, `WB`,
+# `Dx`, `TPOS` -- and SIM300 (Yoda) stays because the port keeps MATLAB's operand order
+# (`D1<Thl1` / `T2>=Th`) so the comparison diffs line-for-line against the source.
+"src/ecgdeli/core/**" = ["N803", "N806", "SIM300"]
 
 # The parity tests read MATLAB's OWN dumped variables -- `Dx`, `Bound_A`, `R_type`,
 # `WB`, `H`. Renaming them to snake_case would break the one property that makes a

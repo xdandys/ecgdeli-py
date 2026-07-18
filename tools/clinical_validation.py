@@ -1,7 +1,7 @@
 """Stage 10, part 3 -- clinical validation of ECGdeli's delineation.
 
 Runs the exact ``Annotate_ExampleECG.m`` pipeline (frequency filter -> notch ->
-isoline -> ``Annotate_ECG_Multi``) on every QTDB and LUDB record that carries expert
+isoline -> ``annotate_multi``) on every QTDB and LUDB record that carries expert
 annotations, in **both** fidelity modes, and reports the standard delineation metrics
 (R-peak sensitivity/PPV; per-fiducial boundary error vs the CSE/IEC limits) side by
 side. This is the payoff for the bug-for-bug fidelity policy (PORTING-PLAN.md §6.5):
@@ -37,12 +37,12 @@ import numpy.typing as npt
 
 import ecgdeli
 from ecgdeli import Fidelity
-from ecgdeli._matlab.filtering import (
-    ECG_High_Low_Filter,
-    Isoline_Correction,
-    Notch_Filter,
+from ecgdeli.core.filtering import (
+    ecg_high_low_filter,
+    isoline_correction,
+    notch_filter,
 )
-from ecgdeli._matlab.processing import Annotate_ECG_Multi
+from ecgdeli.core.processing import annotate_multi
 from ecgdeli.fpt import FPT, Wave
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -101,10 +101,10 @@ def run_pipeline(signal: npt.NDArray[np.float64], fs: float) -> tuple[FPT, list[
     # The ported detectors faithfully reproduce MATLAB's `disp` chatter ("Detecting P
     # Waves...", "Done"); swallow it so the report is the only thing on stdout.
     with contextlib.redirect_stdout(io.StringIO()):
-        x = ECG_High_Low_Filter(signal, fs, 1, 40)
-        x = Notch_Filter(x, fs, 50, 1)
-        x, *_ = Isoline_Correction(x)
-        fpt_multi, fpt_cell = Annotate_ECG_Multi(x, fs)
+        x = ecg_high_low_filter(signal, fs, 1, 40)
+        x = notch_filter(x, fs, 50, 1)
+        x, *_ = isoline_correction(x)
+        fpt_multi, fpt_cell = annotate_multi(x, fs)
     consensus = FPT.from_matlab(fpt_multi)
     per_lead = [FPT.from_matlab(t) for t in fpt_cell]
     return consensus, per_lead
@@ -239,8 +239,8 @@ def build_report(agg: dict[tuple[str, str, str], Aggregate], meta: dict[str, Any
         f"({meta['failed']} raised and were recorded as failures).\n"
         "- **No MATLAB, no goldens** — the reference is PhysioNet's experts. The "
         "comparison path is 0-based on both sides, with no `+/-1` (D4).\n"
-        "- Pipeline: `ECG_High_Low_Filter(sig,1,40)` → `Notch_Filter(sig,50,1)` → "
-        "`Isoline_Correction` → `Annotate_ECG_Multi`, exactly as `Annotate_ExampleECG.m`.\n"
+        "- Pipeline: `ecg_high_low_filter(sig,1,40)` → `notch_filter(sig,50,1)` → "
+        "`isoline_correction` → `annotate_multi`, exactly as `Annotate_ExampleECG.m`.\n"
         "- The `matlab`-vs-`fixed` comparison is the point (§6.5). See "
         "`porting/PARITY.md` (Stage 10 clinical findings) for which bug-register entries "
         "these numbers support and which they argue against.\n"

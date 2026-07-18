@@ -29,7 +29,7 @@ import pytest
 import scipy.signal
 
 from ecgdeli import compat
-from ecgdeli._matlab.filtering._shared import butter_sos
+from ecgdeli.core.filtering._shared import butter_sos
 
 from ._compat_frozen import (
     _FF_HP_OUT,
@@ -95,7 +95,7 @@ def test_the_divergences_that_justify_this_module() -> None:
     assert compat.mstd(v) == np.std(v, ddof=1)
     assert not np.isclose(compat.mstd(v), np.std(v)), "numpy's ddof=0 default is the trap"
 
-    # decimate at r == 1: an exact passthrough. THE LANDMINE (PORTING-PLAN §2) -- QRS_Detection
+    # decimate at r == 1: an exact passthrough. THE LANDMINE (PORTING-PLAN §2) -- detect_qrs
     # computes r = floor(fs/400), so every 500 Hz record (the corpus's most common rate) hits
     # r == 1, and scipy filters the signal before the wavelet ever sees it.
     x = np.sin(2 * np.pi * np.arange(64) / 7)
@@ -106,7 +106,7 @@ def test_the_divergences_that_justify_this_module() -> None:
     )
 
     # conv 'same': MATLAB's offset is len(h)//2, numpy's is (len(h)-1)//2. They agree on odd
-    # kernels and differ on even ones -- and P_Detection's Gaussian low-pass is even at fs=500
+    # kernels and differ on even ones -- and detect_p's Gaussian low-pass is even at fs=500
     # and fs=257 (erratum E8).
     xs = [1.0, 2, 3, 4, 5]
     np.testing.assert_allclose(compat.mconv_same(xs, [1, 1, 1]), np.convolve(xs, [1, 1, 1], "same"))
@@ -172,7 +172,7 @@ def test_mquantile_scalar_omits_nan_and_guards_empty() -> None:
     assert compat.mquantile([1, 2, 3, 4], 0.25) == 1.5  # the canonical Hazen case
     # drop the NaN -> [1, 2, 4] (n=3); p=0.5 -> rank 2 -> the middle value, 2.
     assert compat.mquantile([1, 2, np.nan, 4], 0.5) == 2.0
-    # T_Detection's medians have no empty-guard, so NaN (not an exception) is load-bearing.
+    # detect_t's medians have no empty-guard, so NaN (not an exception) is load-bearing.
     assert np.isnan(compat.mquantile(np.empty(0), 0.5))
     assert np.all(np.isnan(compat.mquantile([np.nan, np.nan], [0.25, 0.5, 0.75])))
 
@@ -337,7 +337,7 @@ def test_mfindpeaks() -> None:
 def test_mfindpeaks_opts(variant: str, kwargs: dict) -> None:  # type: ignore[type-arg]
     """Stage 11's findpeaks-with-options, pinned to the validated compat output.
 
-    All four outputs are load-bearing in Get_P_Morphology (prom/wd feed the PromRel/WidthRel
+    All four outputs are load-bearing in p_morphology_core (prom/wd feed the PromRel/WidthRel
     biphasic ratios), so all four are checked -- locs exactly, floats at the module tolerance.
     """
     want_locs, want_pks, want_w, want_prom = _FP[variant]
@@ -407,7 +407,7 @@ def _cheby1_decimate_ref(x: np.ndarray, r: int) -> tuple[np.ndarray, int]:
 
 
 def test_mdecimate_r1_is_an_exact_passthrough() -> None:
-    """QRS_Detection uses r = floor(fs/400), so every 500 Hz record hits r == 1.
+    """detect_qrs uses r = floor(fs/400), so every 500 Hz record hits r == 1.
 
     scipy.signal.decimate(x, 1) runs the anti-alias filter anyway and corrupts the signal.
     Bit-exact equality, not allclose: MATLAB does not touch the data at all.
@@ -507,9 +507,9 @@ def test_mswt() -> None:
     qbank = (np.array([1 / 8, 3 / 8, 3 / 8, 1 / 8]), np.array([0.0, -2, 2, 0]))
 
     for x, level, wavelet, swa_ref, swd_ref in (
-        (x16, 4, "haar", _SWT_HAAR_A, _SWT_HAAR_D),  # QRS_Detection
-        (x32, 5, "rbio3.3", _SWT_RBIO_A, _SWT_RBIO_D),  # T_Detection
-        (x16, 4, qbank, _SWT_QSP_A, _SWT_QSP_D),  # P_Detection
+        (x16, 4, "haar", _SWT_HAAR_A, _SWT_HAAR_D),  # detect_qrs
+        (x32, 5, "rbio3.3", _SWT_RBIO_A, _SWT_RBIO_D),  # detect_t
+        (x16, 4, qbank, _SWT_QSP_A, _SWT_QSP_D),  # detect_p
     ):
         swa, swd = compat.mswt(x, level, wavelet)
         assert swa.shape == (level, x.size), "MATLAB's layout is (levels, N)"

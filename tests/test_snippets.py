@@ -36,7 +36,7 @@ def test_oracle_set_covers_every_native_sample_rate() -> None:
 
 
 def test_oracle_set_has_a_multilead_record() -> None:
-    """Sync_Beats and FPT_MultiChannel are unreachable on a single lead."""
+    """sync_beats and FPT_MultiChannel are unreachable on a single lead."""
     assert any(n_leads > 1 for _, n_leads in _oracle_records()), (
         "no multi-lead oracle record: the channel-sync path has no coverage"
     )

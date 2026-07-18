@@ -1,6 +1,6 @@
-"""Stage 6 -- ``Remove_PQRS``, ``Remove_QRST`` and ``Remove_QRS_single``.
+"""Stage 6 -- ``remove_pqrs``, ``remove_qrst`` and ``remove_qrs_single``.
 
-``Remove_QRST`` and ``Remove_PQRS`` both run inside the pipeline (``p_detection.py:305`` and
+``remove_qrst`` and ``remove_pqrs`` both run inside the pipeline (``p_detection.py:305`` and
 ``t_detection.py:184``), so their end-to-end arithmetic is gated by ``test_regression.py`` on
 eight oracle records. What is left here is the branch behaviour those records do not reach --
 measured over the whole 1849-lead corpus, **zero** leads take the left clips, the S == 0 arms,
@@ -15,7 +15,7 @@ Two things make these tests cheap to self-generate:
   point). So the values MATLAB banked are reproducible here **exactly**, from a hand-built FPT
   on a synthetic signal, and are pinned below as constants rather than loaded from an ``.npz``.
 
-``Remove_QRS_single`` is the exception and is called out in ``test_remove_qrs_single_arithmetic_
+``remove_qrs_single`` is the exception and is called out in ``test_remove_qrs_single_arithmetic_
 is_recorded_as_uncovered``: it has no caller anywhere in ``src/``, so the oracle cannot reach
 it, and the MATLAB sweep that gated its sample values is gone. Its geometry is pinned here; its
 arithmetic is not pinned by anything, and that is recorded rather than papered over.
@@ -23,6 +23,7 @@ arithmetic is not pinned by anything, and that is recorded rather than papered o
 
 from __future__ import annotations
 
+import importlib
 import inspect
 
 import numpy as np
@@ -30,13 +31,13 @@ import pytest
 
 from ecgdeli._errors import MatlabError, MatlabIndexError
 from ecgdeli._fidelity import fidelity
-from ecgdeli._matlab.processing import (
-    Remove_PQRS,
-    Remove_QRS_single,
-    Remove_QRST,
-    _shared,
-)
 from ecgdeli.compat import F64
+from ecgdeli.core.processing import (
+    _shared,
+    remove_pqrs,
+    remove_qrs_single,
+    remove_qrst,
+)
 from tests._synth import real_ecg, synth_ecg
 from tests.conftest import ATOL, RTOL, register
 
@@ -136,7 +137,7 @@ def test_perc_reproduces_matlabs_banked_value_exactly(
     because ``perc`` is computed before the blanking loop from the FPT alone (E28), which is
     the same property the blindness test below turns into a warning.
     """
-    _, perc = Remove_QRST(SIGNAL, FS, _qrs(r_peaks))
+    _, perc = remove_qrst(SIGNAL, FS, _qrs(r_peaks))
     assert perc == want, f"{label}: perc drifted from MATLAB's banked value"
 
 
@@ -147,8 +148,8 @@ def test_an_irregular_rhythm_drives_perc_through_the_poincare_fallback() -> None
     almost everything, ``L2`` is recomputed from the selected beats' median, and ``perc``
     lands at 0.32 instead of the clean rhythm's 0.60. Nearly half the template.
     """
-    _, regular = Remove_QRST(SIGNAL, FS, _qrs([600.0 + 550.0 * i for i in range(8)]))
-    _, irregular = Remove_QRST(
+    _, regular = remove_qrst(SIGNAL, FS, _qrs([600.0 + 550.0 * i for i in range(8)]))
+    _, irregular = remove_qrst(
         SIGNAL, FS, _qrs([600.0, 1400.0, 1700.0, 2500.0, 2800.0, 3600.0, 3900.0, 4700.0])
     )
     assert irregular != regular
@@ -168,8 +169,8 @@ def test_perc_cannot_see_the_beat_loop() -> None:
     because a blindness claim whose sabotage silently did nothing proves nothing.
     """
     fpt = _qrs([600.0 + 550.0 * i for i in range(8)])
-    killed_real, perc_real = Remove_QRST(SIGNAL, FS, fpt)
-    killed_zero, perc_zero = Remove_QRST(np.zeros_like(SIGNAL), FS, fpt)
+    killed_real, perc_real = remove_qrst(SIGNAL, FS, fpt)
+    killed_zero, perc_zero = remove_qrst(np.zeros_like(SIGNAL), FS, fpt)
 
     assert perc_real == perc_zero, (
         "`perc` changed when the SIGNAL changed. It is supposed to depend on the FPT and the "
@@ -182,7 +183,7 @@ def test_perc_cannot_see_the_beat_loop() -> None:
     )
 
 
-# ==================================== Remove_PQRS -- and the output that hides the work
+# ==================================== remove_pqrs -- and the output that hides the work
 
 
 @pytest.mark.parametrize("sabotage", ["sigmoid_span", "no_baseline"])
@@ -190,7 +191,7 @@ def test_interval_sigmoid_cannot_see_the_sigmoid_or_the_baseline(
     sabotage: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """★ E28. Break the sigmoid span, or delete the baseline block entirely, and
-    ``intervalSigmoid`` -- the only ``Remove_PQRS`` output the deep sweep ever banked -- does
+    ``intervalSigmoid`` -- the only ``remove_pqrs`` output the deep sweep ever banked -- does
     not move by one bit.
 
     A Stage-6 gate built on it alone would have passed both broken ports. ``replaced_signal``,
@@ -208,20 +209,22 @@ def test_interval_sigmoid_cannot_see_the_sigmoid_or_the_baseline(
     the sabotage vacuous. It takes a genuine baseline offset across the window for the span to
     matter at all.
     """
-    import ecgdeli._matlab.processing.remove_pqrs as mod
-
     lead, fs = real_ecg("ludb__data_1")
     x: F64 = np.ascontiguousarray(lead[:, 0])
     fpt = _qrs([700.0, 1500.0, 2300.0, 3100.0])
-    base_rs, base_isig = Remove_PQRS(x, fs, fpt)
+    base_rs, base_isig = remove_pqrs(x, fs, fpt)
 
+    # The package re-exports `remove_pqrs` (the function) under the module's name, so reach the
+    # module object through import_module rather than the shadowed `processing.remove_pqrs` attr.
+    pqrs_mod = importlib.import_module("ecgdeli.core.processing.remove_pqrs")
     if sabotage == "sigmoid_span":
-        monkeypatch.setattr(mod, "_SIGMOID_SPAN", 7.0)  # Remove_QRS_single's span, not this one's
+        # remove_qrs_single's span, not this one's
+        monkeypatch.setattr(pqrs_mod, "_SIGMOID_SPAN", 7.0)
     else:
         monkeypatch.setattr(
-            mod, "ECG_Baseline_Removal", lambda s, fs, w, o: (s, np.zeros_like(np.ravel(s)))
+            pqrs_mod, "ecg_baseline_removal", lambda s, fs, w, o: (s, np.zeros_like(np.ravel(s)))
         )
-    broke_rs, broke_isig = Remove_PQRS(x, fs, fpt)
+    broke_rs, broke_isig = remove_pqrs(x, fs, fpt)
 
     np.testing.assert_array_equal(
         broke_isig,
@@ -251,19 +254,19 @@ def test_the_loop_reads_the_already_modified_signal() -> None:
     ``y1`` anchor averages the first ``n1 = 10`` samples of its window, so four of the ten are
     samples the previous beat already overwrote. That is the order-dependence.
 
-    A 100 ms RR is 600 bpm and is exactly the kind of table ``Check_Small_RR`` exists to prune
+    A 100 ms RR is 600 bpm and is exactly the kind of table ``check_small_rr`` exists to prune
     -- which is why a table that has NOT been through it can look like this, and why the three
     ``Remove_*`` functions, which are public and take an FPT from anywhere, can see one.
     """
-    from ecgdeli._matlab.filtering import ECG_Baseline_Removal
     from ecgdeli.compat import mround
+    from ecgdeli.core.filtering import ecg_baseline_removal
 
     tight = _fpt(_5=[700.0, 800.0, 900.0, 1000.0], _6=[720.0, 820.0, 920.0, 1020.0])
-    ours, _ = Remove_PQRS(SIGNAL, FS, tight)
+    ours, _ = remove_pqrs(SIGNAL, FS, tight)
 
     # The vectorised spelling: anchors read from the ORIGINAL signal.
-    _, bl = ECG_Baseline_Removal(SIGNAL, FS, 750e-3, 0.75)
-    _, bl = ECG_Baseline_Removal(np.ravel(bl), FS, 2, 0.75)
+    _, bl = ecg_baseline_removal(SIGNAL, FS, 750e-3, 0.75)
+    _, bl = ecg_baseline_removal(np.ravel(bl), FS, 2, 0.75)
     base = SIGNAL - np.ravel(bl)
     naive = base.copy()
     for i in range(4):
@@ -294,9 +297,9 @@ def test_the_left_clips_and_the_short_arms_are_reachable_only_synthetically() ->
     ======================================  =====
     branch                                  corpus
     ======================================  =====
-    ``Remove_PQRS`` left-clip (`:110-119`)      0
-    ``Remove_PQRS`` S == 0, the 80 ms arm       0
-    ``Remove_QRS_single`` left-clip (`:97`)     0
+    ``remove_pqrs`` left-clip (`:110-119`)      0
+    ``remove_pqrs`` S == 0, the 80 ms arm       0
+    ``remove_qrs_single`` left-clip (`:97`)     0
     B7b's throw (`:108-112`)                    0
     ======================================  =====
 
@@ -313,8 +316,8 @@ def test_the_left_clips_and_the_short_arms_are_reachable_only_synthetically() ->
         _6=[40, 1520, 2320, 3120],
         _7=[0, 1540, 2340, 3140],
     )
-    _, isig = Remove_PQRS(SIGNAL, FS, left_clip)
-    assert (isig[:, 0] == 1).sum() == 1, "Remove_PQRS no longer reaches the left clip"
+    _, isig = remove_pqrs(SIGNAL, FS, left_clip)
+    assert (isig[:, 0] == 1).sum() == 1, "remove_pqrs no longer reaches the left clip"
 
     # The 80 ms arm: with no S peak, Remove_R is round(80e-3*fs) exactly, rather than a
     # per-beat S - R.
@@ -325,10 +328,10 @@ def test_the_left_clips_and_the_short_arms_are_reachable_only_synthetically() ->
         _7=[740, 1540, 2340, 3140],
     )
     assert np.all(s_zero[:, 6] == 0), "the input no longer carries the S sentinel"
-    _, isig = Remove_PQRS(SIGNAL, FS, s_zero)
+    _, isig = remove_pqrs(SIGNAL, FS, s_zero)
     assert np.all(isig[:, 1] - s_zero[:, 5] == 80), "the 80 ms arm was not taken"
 
-    # Remove_QRS_single's left clip, on a NON-last row so it does not throw (see B7b). Beat 2's
+    # remove_qrs_single's left clip, on a NON-last row so it does not throw (see B7b). Beat 2's
     # Remove_L is the PREVIOUS beat's R - QRSon = 1000 - 0, which swamps its own R of 900.
     single_left = _fpt(
         _3=[0, 860, 1960],
@@ -337,29 +340,29 @@ def test_the_left_clips_and_the_short_arms_are_reachable_only_synthetically() ->
         _6=[1020, 920, 2020],
         _7=[1040, 940, 2040],
     )
-    _, isig, _ = Remove_QRS_single(SIGNAL, FS, single_left)
-    assert isig[1, 0] == 1, "Remove_QRS_single no longer reaches the left clip"
+    _, isig, _ = remove_qrs_single(SIGNAL, FS, single_left)
+    assert isig[1, 0] == 1, "remove_qrs_single no longer reaches the left clip"
 
     # And the 60 ms arm, which is NOT the 80 ms one -- the difference the twins hide.
-    _, isig, _ = Remove_QRS_single(SIGNAL, FS, s_zero)
+    _, isig, _ = remove_qrs_single(SIGNAL, FS, s_zero)
     assert np.all(isig[:, 1] - s_zero[:, 5] == 60), "the 60 ms arm was not taken"
 
 
 def test_the_twins_sigmoid_spans_are_not_interchangeable() -> None:
     """The one-line difference the two near-identical functions hide from a reader.
 
-    ``Remove_PQRS`` evaluates its sigmoid on [-6, 6]; ``Remove_QRS_single`` on [-7, 7]. Nothing
+    ``remove_pqrs`` evaluates its sigmoid on [-6, 6]; ``remove_qrs_single`` on [-7, 7]. Nothing
     in either source says why, and a factoring that fused the two would have to pick one.
     Pinned as a constant so the fusion cannot happen silently.
     """
-    import ecgdeli._matlab.processing.remove_pqrs as pqrs_mod
-    import ecgdeli._matlab.processing.remove_qrs_single as single_mod
-    import ecgdeli._matlab.processing.remove_qrst as qrst_mod
+    from ecgdeli.core.processing.remove_pqrs import _SIGMOID_SPAN as _PQRS_SPAN
+    from ecgdeli.core.processing.remove_qrs_single import _SIGMOID_SPAN as _SINGLE_SPAN
+    from ecgdeli.core.processing.remove_qrst import _SIGMOID_SPAN as _QRST_SPAN
 
-    assert pqrs_mod._SIGMOID_SPAN == 6.0
-    assert qrst_mod._SIGMOID_SPAN == 6.0
-    assert single_mod._SIGMOID_SPAN == 7.0, (
-        "Remove_QRS_single's span is no longer 7 -- if the twins were factored together, one "
+    assert _PQRS_SPAN == 6.0
+    assert _QRST_SPAN == 6.0
+    assert _SINGLE_SPAN == 7.0, (
+        "remove_qrs_single's span is no longer 7 -- if the twins were factored together, one "
         "of them now blanks with the other's ramp"
     )
 
@@ -387,7 +390,7 @@ def test_b7b_throws_on_both_doors(door: str) -> None:
         ),
     }
     with fidelity("matlab"), pytest.raises(MatlabIndexError) as exc:
-        Remove_QRS_single(SIGNAL, FS, doors[door])
+        remove_qrs_single(SIGNAL, FS, doors[door])
     assert exc.value.identifier == "MATLAB:badsubscript"
     assert isinstance(exc.value, IndexError), "callers who only want IndexError must get it"
 
@@ -401,7 +404,7 @@ def test_b7b_does_not_throw_on_a_real_single_beat() -> None:
     assertion -- hiding the real branch for good. So assert the clean return explicitly.
     """
     real_beat = _fpt(_3=[417], _4=[437], _5=[457], _6=[477], _7=[497])
-    rs, isig, _insig = Remove_QRS_single(SIGNAL, FS, real_beat)
+    rs, isig, _insig = remove_qrs_single(SIGNAL, FS, real_beat)
     assert rs.size == SIGNAL.size
     assert isig.shape == (1, 2)
 
@@ -425,7 +428,7 @@ def test_b7b_fixed_borrows_the_guard_branch_3_already_has(door: str) -> None:
         ),
     }
     with fidelity("fixed"):
-        _, _, insig = Remove_QRS_single(SIGNAL, FS, doors[door])
+        _, _, insig = remove_qrs_single(SIGNAL, FS, doors[door])
     assert insig[-1, 1] == SIGNAL.size
 
 
@@ -435,18 +438,18 @@ def test_b7b_fixed_borrows_the_guard_branch_3_already_has(door: str) -> None:
 def test_remove_qrst_throws_on_fewer_than_three_beats() -> None:
     """PARITY(B41). ``:88`` builds an empty Poincare plot; ``:93`` then indexes its 2nd column.
 
-    A live crash path, not a curiosity: ``p_detection.py:305`` calls ``Remove_QRST`` with no
-    guard, so any lead where QRS_Detection finds two beats or fewer takes P detection down
+    A live crash path, not a curiosity: ``p_detection.py:305`` calls ``remove_qrst`` with no
+    guard, so any lead where detect_qrs finds two beats or fewer takes P detection down
     with it.
     """
     for n_beats in (1, 2):
         fpt = _qrs([1500.0 + 800.0 * i for i in range(n_beats)])
         with pytest.raises(MatlabIndexError) as exc:
-            Remove_QRST(SIGNAL, FS, fpt)
+            remove_qrst(SIGNAL, FS, fpt)
         assert exc.value.identifier == "MATLAB:badsubscript", f"{n_beats} beat(s)"
 
     # Three beats is the minimum that survives.
-    got, _perc = Remove_QRST(SIGNAL, FS, _qrs([1500.0, 2300.0, 3100.0]))
+    got, _perc = remove_qrst(SIGNAL, FS, _qrs([1500.0, 2300.0, 3100.0]))
     assert got.size == SIGNAL.size
 
 
@@ -454,9 +457,9 @@ def test_a_row_vector_corrupts_interval_sigmoid_in_the_only_sibling_that_survive
     """PARITY(B38). The same defect, three completely different symptoms.
 
     All three functions write ``size(replaced_signal,1)`` as the right-clip interval end, and
-    all three accept a row vector. But ``Remove_PQRS`` dies in its own baseline block (``pchip``
-    wants two points along dim 1 and gets one) and ``Remove_QRST`` dies writing its first
-    window -- so only ``Remove_QRS_single``, the one whose baseline block is COMMENTED OUT,
+    all three accept a row vector. But ``remove_pqrs`` dies in its own baseline block (``pchip``
+    wants two points along dim 1 and gets one) and ``remove_qrst`` dies writing its first
+    window -- so only ``remove_qrs_single``, the one whose baseline block is COMMENTED OUT,
     lives long enough to show the bug: it writes an interval that ends at sample **1**,
     thousands of samples before it starts.
     """
@@ -471,14 +474,14 @@ def test_a_row_vector_corrupts_interval_sigmoid_in_the_only_sibling_that_survive
     row = SIGNAL[None, :]
     assert row.ndim == 2 and row.shape[0] == 1
 
-    _, isig, _ = Remove_QRS_single(row, FS, fpt)
+    _, isig, _ = remove_qrs_single(row, FS, fpt)
     assert isig[-1, 1] == 1.0, "B38 no longer reproduces: the interval end is not 1"
     assert isig[-1, 0] > isig[-1, 1], "the interval should end before it starts"
 
     # And the two siblings throw instead, each in its own way.
     for fn, ident in (
-        (Remove_PQRS, "MATLAB:chckxy:NotEnoughPts"),
-        (Remove_QRST, "MATLAB:subsassigndimmismatch"),
+        (remove_pqrs, "MATLAB:chckxy:NotEnoughPts"),
+        (remove_qrst, "MATLAB:subsassigndimmismatch"),
     ):
         with pytest.raises(MatlabError) as exc:
             fn(row, FS, fpt)
@@ -501,7 +504,7 @@ def test_the_right_clip_leaves_the_third_output_nan() -> None:
         _6=[720, 1520, 2320, last + 20],
         _7=[740, 1540, 2340, last + 40],
     )
-    _, isig, insig = Remove_QRS_single(SIGNAL, FS, fpt)
+    _, isig, insig = remove_qrs_single(SIGNAL, FS, fpt)
 
     assert np.isnan(insig[-1]).all(), "the right clip no longer writes the [NaN, NaN] sentinel"
     assert isig[-1, 1] == SIGNAL.size, "a column vector's clip must end at the last sample"
@@ -509,7 +512,7 @@ def test_the_right_clip_leaves_the_third_output_nan() -> None:
 
 
 def test_the_single_precision_path_stays_in_single_precision() -> None:
-    """PARITY(B40). ``Remove_QRST`` is the one sibling with no ``isa(signal,'double')`` cast, so
+    """PARITY(B40). ``remove_qrst`` is the one sibling with no ``isa(signal,'double')`` cast, so
     a ``single`` input is blanked in single precision throughout.
 
     What is checkable here is that the path is real: the dtype propagates, and the result is
@@ -521,8 +524,8 @@ def test_the_single_precision_path_stays_in_single_precision() -> None:
     gone. The measurement is recorded in the register instead.
     """
     fpt = _qrs([700.0, 1500.0, 2300.0, 3100.0])
-    out32, _ = Remove_QRST(SIGNAL.astype(np.float32), FS, fpt)
-    out64, _ = Remove_QRST(SIGNAL.astype(np.float64), FS, fpt)
+    out32, _ = remove_qrst(SIGNAL.astype(np.float32), FS, fpt)
+    out64, _ = remove_qrst(SIGNAL.astype(np.float64), FS, fpt)
 
     assert out32.dtype == np.float32, "the single-precision input was silently promoted"
     assert not np.array_equal(out32, out64.astype(np.float32)), (
@@ -536,20 +539,20 @@ def test_the_single_precision_path_stays_in_single_precision() -> None:
 
 def test_a_matrix_is_rejected_by_both_siblings_that_check() -> None:
     """``remove_pqrs.py:55`` / ``remove_qrs_single.py:50``: a clean Python ``ValueError``, not a
-    MATLAB throw -- MATLAB's own ``isvector`` guard, transliterated. ``Remove_QRST`` has no such
+    MATLAB throw -- MATLAB's own ``isvector`` guard, transliterated. ``remove_qrst`` has no such
     check, which is the other half of B38.
     """
     fpt = _qrs([700.0, 1500.0, 2300.0, 3100.0])
-    for fn in (Remove_PQRS, Remove_QRS_single):
+    for fn in (remove_pqrs, remove_qrs_single):
         with pytest.raises(ValueError, match="must be a vector"):
             fn(np.zeros((100, 3)), FS, fpt)
 
 
-# ================================== Remove_QRS_single -- what no longer has ground truth
+# ================================== remove_qrs_single -- what no longer has ground truth
 
 
 def test_remove_qrs_single_arithmetic_is_recorded_as_uncovered() -> None:
-    """★ The honest note. ``Remove_QRS_single``'s sample values are gated by **nothing**.
+    """★ The honest note. ``remove_qrs_single``'s sample values are gated by **nothing**.
 
     The function has no caller anywhere in ``src/`` -- it is upstream dead code, ported anyway
     -- so ``test_regression``'s oracle cannot reach it, not even indirectly. The only numeric
@@ -562,7 +565,7 @@ def test_remove_qrs_single_arithmetic_is_recorded_as_uncovered() -> None:
     by no test in this repo.
 
     That is a real coverage loss and it is recorded rather than implied by a green suite -- the
-    same move ``stale_rms_base`` made for QRS_Detection. The structural invariant below is what
+    same move ``stale_rms_base`` made for detect_qrs. The structural invariant below is what
     can still be checked cheaply; it is not a substitute.
     """
     assert register()["coverage"]["remove_qrs_single_arithmetic"] == "uncovered-but-documented"
@@ -570,5 +573,5 @@ def test_remove_qrs_single_arithmetic_is_recorded_as_uncovered() -> None:
     # The complementarity that holds by construction: each gap starts one sample after the ramp
     # that precedes it ends. Needs no MATLAB -- it is a relationship between two outputs.
     fpt = _qrs([700.0, 1500.0, 2300.0, 3100.0])
-    _, isig, insig = Remove_QRS_single(SIGNAL, FS, fpt)
+    _, isig, insig = remove_qrs_single(SIGNAL, FS, fpt)
     np.testing.assert_array_equal(insig[:, 0], isig[:, 1] + 1)

@@ -15,7 +15,7 @@ register is in `porting/PARITY.md`; the clinical validation is in `porting/CLINI
   tagged in the source with a `# PARITY(Bxx):` comment. Silently "fixing" a bug would destroy the
   only numerical target the port has.
 
-- **D3 — Faithful core, Pythonic facade.** `ecgdeli/_matlab/` mirrors the MATLAB 1:1 — diffable
+- **D3 — Faithful core, Pythonic facade.** `ecgdeli/core/` mirrors the MATLAB 1:1 — diffable
   against the source, golden-testable, 1-based, sentinels intact, and it never leaks outward.
   `ecgdeli/` is the clean surface: `annotate()`, `filter_ecg()`, an `FPT` dataclass, snake_case.
 
@@ -67,7 +67,7 @@ an edge case: `annotate(..., "QRS")` leaves columns 1–3 and 9–13 all zero.
 
 Therefore:
 
-1. **Internal (`_matlab/`) stays 1-based `float64` N×13 with the `0`/`NaN` sentinels intact** — it
+1. **Internal (`core/`) stays 1-based `float64` N×13 with the `0`/`NaN` sentinels intact** — it
    is what every golden compares against. If 0-based leaks inward, the parity gate is gone.
 2. **The conversion lives in exactly one adapter (`fpt.py`)**, with round-trip property tests and an
    in-tree negative control (a round-trip alone cannot prove the shift is correct).
@@ -87,13 +87,13 @@ src/ecgdeli/
   api.py          annotate(), filter_ecg() — 0-based (D4)
   fpt.py          the FPT dataclass + THE single 1-based ↔ 0-based adapter
   compat.py       MATLAB-semantics layer (mround, mquantile, mdecimate, …)
-  _matlab/        1:1 transliteration — 1-based, sentinels intact, never leaks
-    filtering/    Isoline_Correction, ECG_*_Filter, Notch, Baseline
+  core/           1:1 transliteration — 1-based, sentinels intact, never leaks
+    filtering/    isoline_correction, ecg_*_filter, notch_filter, ecg_baseline_removal
     processing/   QRS/T/P detection, sync, blanking, features
 ```
 
 **Dependencies are deliberately minimal: `numpy`, `scipy`, `pywavelets`.** No scikit-learn —
-`P_Detection`'s 1-component PCA + `mahal` reduces in closed form to
+`detect_p`'s 1-component PCA + `mahal` reduces in closed form to
 `(s - mean(s))² / var(s, ddof=1)`. `wfdb` is a dev dependency (fetches the corpus), never imported
 by the library.
 

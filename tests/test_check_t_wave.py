@@ -1,8 +1,8 @@
-"""Stage 9 -- ``Check_T_Wave``.
+"""Stage 9 -- ``check_t_wave``.
 
 Off the hot path: nothing in ECGdeli calls it, so it has no coverage from ``test_regression``.
 It is driven here the way the toolbox would if it did -- each real lead is QRS- and T-detected,
-then ``Check_T_Wave`` re-delineates the T wave -- and its columns 9-12 (L point, T onset, T
+then ``check_t_wave`` re-delineates the T wave -- and its columns 9-12 (L point, T onset, T
 peak, T offset) are checked for structural well-formedness across the oracle records, plus a
 frozen regression pin on one lead (its only guard against silent drift now that MATLAB is gone).
 """
@@ -16,8 +16,8 @@ import numpy.typing as npt
 import pytest
 
 from ecgdeli._errors import MatlabValueError
-from ecgdeli._matlab.processing import Check_T_Wave, QRS_Detection, T_Detection
-from ecgdeli._matlab.processing import check_t_wave as CTW  # noqa: N812
+from ecgdeli.core.processing import check_t_wave, detect_qrs, detect_t
+from ecgdeli.core.processing.check_t_wave import _prefilter, _wavelet
 from tests._synth import real_ecg
 
 ORACLE_RECORDS = [
@@ -27,9 +27,9 @@ ORACLE_RECORDS = [
 
 
 def _delineated(x: npt.NDArray[np.float64], fs: float) -> npt.NDArray[np.float64]:
-    """A QRS+T FPT for one lead -- the input ``Check_T_Wave`` re-delineates."""
-    fpt = QRS_Detection(x, fs)
-    return T_Detection(x, fs, fpt)
+    """A QRS+T FPT for one lead -- the input ``check_t_wave`` re-delineates."""
+    fpt = detect_qrs(x, fs)
+    return detect_t(x, fs, fpt)
 
 
 # --------------------------------------------------------------------------------------
@@ -50,7 +50,7 @@ def test_check_t_wave_produces_well_formed_t_columns() -> None:
             fpt = _delineated(x, fs)
             if fpt.shape[0] < 3:
                 continue
-            out = Check_T_Wave(x, fs, fpt)
+            out = check_t_wave(x, fs, fpt)
             assert out.shape == fpt.shape
             tcols = out[:, 8:12]
             assert np.count_nonzero(tcols) > 0, f"{record_id} lead {lead}: no T columns filled"
@@ -65,7 +65,7 @@ def test_check_t_wave_matches_its_frozen_output_on_one_lead() -> None:
     is the only guard on this off-pipeline function's exact output.
     """
     sig, fs = real_ecg("ludb__data_1")
-    out = Check_T_Wave(sig[:, 0], fs, _delineated(sig[:, 0], fs))
+    out = check_t_wave(sig[:, 0], fs, _delineated(sig[:, 0], fs))
     want = np.array(
         [[43, 45, 223, 265], [746, 797, 878, 913], [1427, 1479, 1559, 1597],
          [2085, 2137, 2213, 2279], [2728, 2780, 2858, 2933], [3398, 3449, 3528, 3570],
@@ -86,13 +86,13 @@ def test_fewer_than_three_beats_returns_an_empty_table(nbeats: int) -> None:
     fpt = _delineated(sig[:, 0], fs)[:nbeats]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", UserWarning)
-        out = Check_T_Wave(sig[:, 0], fs, fpt)
+        out = check_t_wave(sig[:, 0], fs, fpt)
     assert out.size == 0
 
 
 def test_a_non_vector_signal_is_rejected() -> None:
     with pytest.raises(MatlabValueError):
-        Check_T_Wave(np.zeros((4, 4)), 500.0, np.zeros((5, 13)))
+        check_t_wave(np.zeros((4, 4)), 500.0, np.zeros((5, 13)))
 
 
 # --------------------------------------------------------------------------------------
@@ -108,7 +108,7 @@ def test_b20_reaches_the_s_wave_l_point_arm() -> None:
     fpt = _delineated(sig[:, 0], fs)
     fpt[:, 7] = 0.0  # column 8 (0-based 7): QRS offset -> S-wave L-point arm
     assert np.all(fpt[:, 6] != 0), "the S peak (column 7) must stay non-zero to reach the arm"
-    out = Check_T_Wave(sig[:, 0], fs, fpt)
+    out = check_t_wave(sig[:, 0], fs, fpt)
     assert np.count_nonzero(out[:, 8]) > 0, "the L-point column was not populated"
 
 
@@ -118,8 +118,8 @@ def test_b20_reaches_the_s_wave_l_point_arm() -> None:
 
 
 def test_dx_is_one_dimensional() -> None:
-    """Unlike ``T_Detection``, ``Check_T_Wave`` keeps only wavelet level x -- a 1-D ``Dx``."""
+    """Unlike ``detect_t``, ``check_t_wave`` keeps only wavelet level x -- a 1-D ``Dx``."""
     sig, fs = real_ecg("ludb__data_1")
     x = sig[:, 0]
-    dx = CTW._wavelet(CTW._prefilter(x, fs, _delineated(x, fs)), fs)
+    dx = _wavelet(_prefilter(x, fs, _delineated(x, fs)), fs)
     assert dx.ndim == 1

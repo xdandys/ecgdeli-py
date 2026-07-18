@@ -402,7 +402,7 @@ def mhist(v: npt.ArrayLike, n: int) -> tuple[Idx, F64]:
     ``xx = miny + binwidth*(0:nbins)`` then ``x = xx(1:end-1) + binwidth/2``. Building centres
     first and recovering edges as ``centers[:-1] + width/2`` is algebraically identical but
     differs by one ULP -- which decides the bin for quantised samples sitting on an edge, and
-    can shift the modal bin ``Isoline_Correction`` uses as its offset.
+    can shift the modal bin ``isoline_correction`` uses as its offset.
 
     **Constant input.** A dead lead makes ``max == min`` (zero width); ``hist.m`` widens the
     range so the constant lands on a bin *centre*, giving a mode of the constant rather than

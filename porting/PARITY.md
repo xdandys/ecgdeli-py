@@ -184,12 +184,12 @@ Gate-C sabotage matrix are in `porting/ARCHIVE/PARITY-stages.md`.
 
 These are **not** replicated bugs. They are places where `ecgdeli.fpt` (the 0-based public
 API, D3/D4) intentionally does something different from the MATLAB it wraps. The faithful
-behaviour still exists, in `_matlab/`, golden-tested.
+behaviour still exists, in `core/`, golden-tested.
 
 | ID | Facade | MATLAB | Why |
 |---|---|---|---|
 | **D-fpt-1** | `FPT.amplitudes()` returns **NaN** for an index past the end of the signal. | `ExtractAmplitudeFeaturesFromFPT.m:49` **clamps** it to the last sample (and `:50` clamps `<= 0` up to sample 1). | Clamping an out-of-range index to the last sample *is* the "silently returns a plausible number" failure D4 exists to prevent. Out-of-range indices are **routine**, not corruption — measured on 4 of the 12 committed snippets (INCART beat 7 has T-off at 1304 against 1285 samples), because the last beat's T wave runs off the end of the record. So the facade can neither raise by default nor clamp by default. `out_of_range="clamp"` reproduces MATLAB exactly for anyone who wants it. |
-| **D-fpt-2** | `FPT.intervals(fs)` uses the **real** `fs`, and the last beat's RR is NaN. | `ExtractIntervalFeaturesFromFPT.m:53-85` hardcodes a `2.*` samples→ms factor (**B25**: it assumes fs = 500 Hz) and duplicates the previous RR for the last beat. | Two functions, one job, different contracts. The parity port (Stage 10, `_matlab/processing/extract_interval_features_from_fpt.py`) keeps B25 by default and offers the real-`fs` behaviour only behind `set_fidelity("fixed")` — but even the fixed arm duplicates the last RR, unlike the facade. **Do not unify them.** |
+| **D-fpt-2** | `FPT.intervals(fs)` uses the **real** `fs`, and the last beat's RR is NaN. | `ExtractIntervalFeaturesFromFPT.m:53-85` hardcodes a `2.*` samples→ms factor (**B25**: it assumes fs = 500 Hz) and duplicates the previous RR for the last beat. | Two functions, one job, different contracts. The parity port (Stage 10, `core/processing/extract_interval_features_from_fpt.py`) keeps B25 by default and offers the real-`fs` behaviour only behind `set_fidelity("fixed")` — but even the fixed arm duplicates the last RR, unlike the facade. **Do not unify them.** |
 
 
 ---

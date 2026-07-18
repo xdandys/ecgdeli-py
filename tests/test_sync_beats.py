@@ -1,6 +1,6 @@
-"""Stage 5: ``Sync_Beats`` -- the cross-channel vote.
+"""Stage 5: ``sync_beats`` -- the cross-channel vote.
 
-End-to-end parity (``Sync_Beats`` runs inside every ``Annotate_ECG_Multi`` call) is covered by
+End-to-end parity (``sync_beats`` runs inside every ``annotate_multi`` call) is covered by
 ``test_regression.py`` -- eight oracle records, 2/12/15-lead, 250-1000 Hz, both fidelity modes.
 What is left here is the branch behaviour those records do not isolate, each on a **hand-built
 FPT** whose geometry triggers exactly the path under test.
@@ -27,8 +27,8 @@ import pytest
 
 import ecgdeli
 from ecgdeli._fidelity import only_fix
-from ecgdeli._matlab.processing import Annotate_ECG_Multi, QRS_Detection, Sync_Beats
 from ecgdeli.compat import F64
+from ecgdeli.core.processing import annotate_multi, detect_qrs, sync_beats
 from tests._synth import real_ecg
 
 # FPT columns are 1-based in MATLAB; 0-based here: P peak = 1, Q = 4, R peak = 5, S = 6,
@@ -67,21 +67,21 @@ def _r(*peaks: float) -> F64:
 
 
 def _empty() -> F64:
-    """MATLAB's ``[]`` for a channel -- what ``QRS_Detection`` returns on a flat lead."""
+    """MATLAB's ``[]`` for a channel -- what ``detect_qrs`` returns on a flat lead."""
     return np.zeros((0, 13), dtype=np.float64)
 
 
 def _per_lead_fpts(record: str) -> tuple[F64, float, list[F64]]:
-    """A real record filtered, plus the per-lead FPTs ``Annotate_ECG_Multi`` would feed the vote.
+    """A real record filtered, plus the per-lead FPTs ``annotate_multi`` would feed the vote.
 
-    Mirrors ``annotate_ecg_multi.py:107`` exactly -- ``QRS_Detection`` on each column of the
+    Mirrors ``annotate_ecg_multi.py:107`` exactly -- ``detect_qrs`` on each column of the
     frequency-filtered, isoline-corrected signal, which is what the oracle pipeline does.
     """
     raw, fs = real_ecg(record)
     with warnings.catch_warnings(), contextlib.redirect_stdout(io.StringIO()):
         warnings.simplefilter("ignore", UserWarning)
         x: F64 = ecgdeli.filter_ecg(raw, fs)
-        cells = [QRS_Detection(x[:, k], fs) for k in range(x.shape[1])]
+        cells = [detect_qrs(x[:, k], fs) for k in range(x.shape[1])]
     return x, fs, cells
 
 
@@ -186,7 +186,7 @@ def test_the_consensus_is_a_rounded_median_of_the_voting_channels() -> None:
     voting channels puts a ``.5`` on the median constantly, so this is the common case, not a
     corner -- which is why ``mround`` is load-bearing here rather than decorative.
     """
-    got, _ = Sync_Beats([_r(1000, 1800, 2600, 3400), _r(1005, 1805, 2605, 3405)], 1000.0)
+    got, _ = sync_beats([_r(1000, 1800, 2600, 3400), _r(1005, 1805, 2605, 3405)], 1000.0)
     np.testing.assert_array_equal(got[:, _R_PEAK], [1003, 1803, 2603, 3403])
     assert np.round(1002.5) == 1002.0, "np.round would have given 1002 -- mround is what earns 1003"
 
@@ -197,13 +197,13 @@ def test_the_time_limit_is_inclusive_at_100_ms() -> None:
     At the boundary the two leads' beats are one beat, and the consensus is their rounded
     median: ``mround(median(1000, 1100)) == 1050``. One sample further apart they are two
     beats, each accepted separately by the vacuous 2-channel self-vote (D7) -- and the pairs of
-    rows 101 ms apart that this creates are then pruned by ``Check_Small_RR`` at ``:182``,
+    rows 101 ms apart that this creates are then pruned by ``check_small_rr`` at ``:182``,
     which is why the row count alone cannot tell the two cases apart. The averaged value can.
     """
-    fused, _ = Sync_Beats([_r(1000, 1800, 2600, 3400), _r(1100, 1900, 2700, 3500)], 1000.0)
+    fused, _ = sync_beats([_r(1000, 1800, 2600, 3400), _r(1100, 1900, 2700, 3500)], 1000.0)
     np.testing.assert_array_equal(fused[:, _R_PEAK], [1050, 1850, 2650, 3450])
 
-    apart, _ = Sync_Beats([_r(1000, 1800, 2600, 3400), _r(1101, 1901, 2701, 3501)], 1000.0)
+    apart, _ = sync_beats([_r(1000, 1800, 2600, 3400), _r(1101, 1901, 2701, 3501)], 1000.0)
     assert 1050.0 not in set(apart[:, _R_PEAK]), (
         "101 ms apart still fused into a consensus median -- the Time_Limit test is no longer "
         "exclusive above 100 ms"
@@ -216,16 +216,16 @@ def test_the_time_limit_is_inclusive_at_100_ms() -> None:
 def test_the_single_channel_return_skips_every_check() -> None:
     """D10. ``:69-70`` returns ``FPT_Cell{1}`` verbatim -- and skips *all three* cleanings.
 
-    Not just the vote: no ``Check_Small_RR``, no ``Check_Position_ECG_Waves``, no ``< 3``
+    Not just the vote: no ``check_small_rr``, no ``check_wave_positions``, no ``< 3``
     check. The input carries a **100 ms RR interval** (which every other path prunes) *and* a
     beat whose T peak precedes its own R (which ``Check_Position`` removes). Both survive. A
     one-lead signal is therefore systematically *less* cleaned than a two-lead one, which is
     almost certainly not what anyone intended -- and is exactly what MATLAB does.
     """
-    from ecgdeli._matlab.processing import Check_Position_ECG_Waves, Check_Small_RR
+    from ecgdeli.core.processing import check_small_rr, check_wave_positions
 
     cells, fs = ALL_CASES["single_channel"]
-    got, got_cells = Sync_Beats(cells, fs)
+    got, got_cells = sync_beats(cells, fs)
 
     np.testing.assert_array_equal(got, cells[0])  # verbatim
     np.testing.assert_array_equal(got_cells[0], cells[0])
@@ -233,8 +233,8 @@ def test_the_single_channel_return_skips_every_check() -> None:
     # ...and the teeth: every other path would have pruned this table twice over.
     rr = np.diff(cells[0][:, _R_PEAK]) / fs * 1000.0
     assert rr.min() <= 250.0, "the input no longer carries a sub-250 ms RR"
-    assert Check_Small_RR(cells[0].copy(), fs)[1].size >= 1, "Check_Small_RR would have pruned"
-    assert Check_Position_ECG_Waves(cells[0].copy())[1].size >= 1, "Check_Position would have"
+    assert check_small_rr(cells[0].copy(), fs)[1].size >= 1, "check_small_rr would have pruned"
+    assert check_wave_positions(cells[0].copy())[1].size >= 1, "Check_Position would have"
 
 
 def test_the_two_channel_vote_is_vacuous() -> None:
@@ -246,7 +246,7 @@ def test_the_two_channel_vote_is_vacuous() -> None:
     case, not a corner.
     """
     cells, fs = ALL_CASES["two_channel_vacuous_vote"]
-    got, _ = Sync_Beats(cells, fs)
+    got, _ = sync_beats(cells, fs)
 
     assert 5000.0 in set(cells[0][:, _R_PEAK]) and 5000.0 not in set(cells[1][:, _R_PEAK])
     assert 5000.0 in set(got[:, _R_PEAK]), (
@@ -266,7 +266,7 @@ def test_b30_destroys_the_beats_the_vote_rejected() -> None:
     Five channels, a beat at 5000 present in only two of them, ``V = 0.4``.
     """
     cells, fs = ALL_CASES["matched_but_rejected"]
-    got, got_cells = Sync_Beats(cells, fs)
+    got, got_cells = sync_beats(cells, fs)
 
     assert 5000.0 in set(cells[0][:, _R_PEAK]), "input drift: channel 1 no longer has the beat"
     assert 5000.0 not in set(got[:, _R_PEAK]), "the rejected beat reached the consensus"
@@ -293,9 +293,9 @@ def test_the_b30_case_built_for_the_bug_cannot_see_the_b30_fix() -> None:
     """
     cells, fs = ALL_CASES["matched_but_rejected"]
 
-    strict, _ = Sync_Beats(cells, fs)
+    strict, _ = sync_beats(cells, fs)
     with only_fix("B30"):
-        fixed, _ = Sync_Beats(cells, fs)
+        fixed, _ = sync_beats(cells, fs)
 
     assert np.array_equal(strict, fixed), (
         "the B30 repair now differs on this case -- good news, but it is recorded as blind "
@@ -322,17 +322,17 @@ def test_b30_repair_recovers_the_beat_the_chain_destroys() -> None:
     MATLAB: 4 beats. Repaired: 5, the recovered beat landing at 5100.
 
     Exactly B30 is flipped, via ``only_fix("B30")``: a global ``fidelity("fixed")`` would also
-    flip B6 inside ``Check_Small_RR``, and measuring one bug's repair through another's is how a
+    flip B6 inside ``check_small_rr``, and measuring one bug's repair through another's is how a
     confounded number gets into a register.
     """
     cells, fs = ALL_CASES["b30_repair_visible"]
 
-    strict, _ = Sync_Beats(cells, fs)
+    strict, _ = sync_beats(cells, fs)
     assert strict.shape[0] == 4
     assert 5100.0 not in set(strict[:, _R_PEAK])
 
     with only_fix("B30"):
-        fixed, _ = Sync_Beats(cells, fs)
+        fixed, _ = sync_beats(cells, fs)
 
     assert fixed.shape[0] == 5, (
         "the B30 repair no longer recovers the chained beat -- the fixed branch is dead and "
@@ -352,7 +352,7 @@ def test_b35_fabricates_a_row_for_a_beat_the_channel_never_detected() -> None:
     Channel 3 misses the beat at ~3400. It gets the consensus row (3403) anyway.
     """
     cells, fs = ALL_CASES["fabricated_row"]
-    got, got_cells = Sync_Beats(cells, fs)
+    got, got_cells = sync_beats(cells, fs)
 
     assert 3403.0 not in set(cells[2][:, _R_PEAK]), "channel 3 must not detect the beat"
     assert 3403.0 in set(got_cells[2][:, _R_PEAK]), (
@@ -364,11 +364,11 @@ def test_b35_fabricates_a_row_for_a_beat_the_channel_never_detected() -> None:
 
 def test_the_second_output_is_row_aligned_with_the_consensus() -> None:
     """Every channel's synced table has one row per consensus beat -- the contract B35 exists to
-    keep. ``Check_Small_RR``'s and ``Check_Position``'s removals (``:182-191``) must propagate
+    keep. ``check_small_rr``'s and ``Check_Position``'s removals (``:182-191``) must propagate
     into the cells, or the alignment silently breaks.
     """
     for name, (cells, fs) in ALL_CASES.items():
-        got, got_cells = Sync_Beats(cells, fs)
+        got, got_cells = sync_beats(cells, fs)
         for i, c in enumerate(got_cells, start=1):
             assert c.shape[0] == got.shape[0], (
                 f"{name}: channel {i}'s table has {c.shape[0]} rows against {got.shape[0]} "
@@ -379,7 +379,7 @@ def test_the_second_output_is_row_aligned_with_the_consensus() -> None:
 def test_check_small_rr_removals_propagate_into_every_channel() -> None:
     """``:182-184``. A 150 ms RR is pruned from the consensus *and* from all three cells."""
     cells, fs = ALL_CASES["small_rr_propagation"]
-    got, got_cells = Sync_Beats(cells, fs)
+    got, got_cells = sync_beats(cells, fs)
 
     assert got.shape[0] == 4, "the 150 ms interval should have cost one beat"
     assert 1155.0 not in set(got[:, _R_PEAK])
@@ -390,16 +390,16 @@ def test_check_small_rr_removals_propagate_into_every_channel() -> None:
 def test_check_position_removals_propagate_into_every_channel() -> None:
     """``:189-191``, and its no-op twin.
 
-    ``Check_Position_ECG_Waves`` needs two of columns 2/6/11 non-degenerate. On a QRS-only
+    ``check_wave_positions`` needs two of columns 2/6/11 non-degenerate. On a QRS-only
     table only column 6 is, so the entire body is skipped and **nothing** is removed -- a port
     that "helpfully" ran the check anyway would prune beats MATLAB keeps. Give it P and T
     columns and it bites: beat 3's T peak (2555) precedes its own R (2603).
     """
     cells, fs = ALL_CASES["check_position_noop"]
-    assert Sync_Beats(cells, fs)[0].shape[0] == 4, "a QRS-only table must lose nothing"
+    assert sync_beats(cells, fs)[0].shape[0] == 4, "a QRS-only table must lose nothing"
 
     cells, fs = ALL_CASES["check_position_removes"]
-    got, got_cells = Sync_Beats(cells, fs)
+    got, got_cells = sync_beats(cells, fs)
     assert got.shape[0] == 3, "the out-of-order beat should have been removed"
     assert 2603.0 not in set(got[:, _R_PEAK])
     for c in got_cells:
@@ -410,15 +410,15 @@ def test_check_position_removals_propagate_into_every_channel() -> None:
 
 
 def test_no_accepted_beat_returns_the_empty_guard_sync_r_peaks_lacks() -> None:
-    """``:155-156``, the guard B3 says ``Sync_R_Peaks`` does not have.
+    """``:155-156``, the guard B3 says ``sync_r_peaks`` does not have.
 
     One beat in channel 1 and four empty channels: ``V = 0.2``, nothing clears the vote, ``M``
-    stays empty. ``Sync_Beats`` returns ``(0, 13)`` and one empty table per channel;
-    ``Sync_R_Peaks`` indexes the empty array and raises (see
+    stays empty. ``sync_beats`` returns ``(0, 13)`` and one empty table per channel;
+    ``sync_r_peaks`` indexes the empty array and raises (see
     ``test_processing_helpers.py::test_b3_sync_r_peaks_has_no_empty_guard``).
     """
     cells, fs = ALL_CASES["no_beat_accepted"]
-    got, got_cells = Sync_Beats(cells, fs)
+    got, got_cells = sync_beats(cells, fs)
 
     assert got.shape == (0, 13)
     assert len(got_cells) == 5
@@ -431,7 +431,7 @@ def test_fewer_than_three_beats_empties_every_output_not_just_the_consensus() ->
     that emptied only ``FPT_Synced`` would leave the cells populated and misaligned.
     """
     cells, fs = ALL_CASES["too_few_beats"]
-    got, got_cells = Sync_Beats(cells, fs)
+    got, got_cells = sync_beats(cells, fs)
 
     assert got.shape == (0, 13)
     assert all(c.shape == (0, 13) for c in got_cells), (
@@ -440,12 +440,12 @@ def test_fewer_than_three_beats_empties_every_output_not_just_the_consensus() ->
 
 
 def test_an_empty_channel_is_skipped_not_matched() -> None:
-    """``:86-87`` ``continue``s past a channel that detected nothing (``QRS_Detection`` returns
+    """``:86-87`` ``continue``s past a channel that detected nothing (``detect_qrs`` returns
     ``[]`` on a flat lead), and ``_as_table`` turns MATLAB's ``[]`` into ``(0, 13)`` rather than
     ``(0, 0)``. The remaining two channels still vote 2 of 3 and every beat is accepted.
     """
     cells, fs = ALL_CASES["empty_channel"]
-    got, got_cells = Sync_Beats(cells, fs)
+    got, got_cells = sync_beats(cells, fs)
 
     assert got.shape[0] == 4
     assert len(got_cells) == 3
@@ -459,7 +459,7 @@ def test_a_one_dimensional_channel_is_stood_up() -> None:
     """
     row: npt.NDArray[np.float64] = np.zeros(13)
     row[_R_PEAK] = 1000.0
-    got, got_cells = Sync_Beats([row, row.copy(), row.copy()], 1000.0)
+    got, got_cells = sync_beats([row, row.copy(), row.copy()], 1000.0)
 
     # Three channels of one beat: accepted 3/3, then emptied by the < 3 guard. The point is
     # that it neither raises nor mis-reads the shape.
@@ -473,7 +473,7 @@ def test_sync_beats_does_not_mutate_its_input() -> None:
     """
     for name, (cells, fs) in ALL_CASES.items():
         before = [c.copy() for c in cells]
-        Sync_Beats(cells, fs)
+        sync_beats(cells, fs)
         for i, (a, b) in enumerate(zip(cells, before, strict=True), start=1):
             np.testing.assert_array_equal(a, b, err_msg=f"{name}: channel {i} was pruned in place")
 
@@ -503,30 +503,30 @@ def test_unique_collapses_a_duplicate_consensus_r() -> None:
     r2 = cells[1][:, _R_PEAK]
     assert len(np.unique(r2)) < len(r2), "channel 2 no longer repeats a beat"
 
-    got, _ = Sync_Beats(cells, fs)
+    got, _ = sync_beats(cells, fs)
     assert got.shape[0] == 20, "the duplicate consensus row was not collapsed by unique"
 
 
 def test_b31_is_unreachable_from_sync_beats() -> None:
-    """E25. ``Check_Small_RR``'s value-based ``removed_index`` (B31) **cannot** misfire here.
+    """E25. ``check_small_rr``'s value-based ``removed_index`` (B31) **cannot** misfire here.
 
     B31 is reachable because ``round(median(...))`` can make two channels' R peaks collide. It
-    can -- but ``:177``'s ``unique`` runs on column 6 **immediately before** ``Check_Small_RR``
+    can -- but ``:177``'s ``unique`` runs on column 6 **immediately before** ``check_small_rr``
     is called, so by then column 6 is distinct and the lookup by value is exact. All three
     callers do this (``Sync_R_Peaks.m:129``, ``Sync_Beats.m:173``, ``Sync_Channels.m:175``).
 
-    So B31 is reachable only by calling ``Check_Small_RR`` **directly** with a table carrying
+    So B31 is reachable only by calling ``check_small_rr`` **directly** with a table carrying
     duplicate R peaks. Assert the precondition that makes it unreachable here, on every case --
-    if a future change reorders ``unique`` and ``Check_Small_RR``, this fails.
+    if a future change reorders ``unique`` and ``check_small_rr``, this fails.
     """
     for name, (cells, fs) in ALL_CASES.items():
-        got, _ = Sync_Beats(cells, fs)
+        got, _ = sync_beats(cells, fs)
         if got.size == 0:
             continue
         r = got[:, _R_PEAK]
         assert len(np.unique(r)) == len(r), (
-            f"{name}: FPT_Synced carries duplicate R peaks, so Check_Small_RR's value-based "
-            "removed_index (B31) CAN misfire from Sync_Beats after all. E25 is wrong."
+            f"{name}: FPT_Synced carries duplicate R peaks, so check_small_rr's value-based "
+            "removed_index (B31) CAN misfire from sync_beats after all. E25 is wrong."
         )
 
 
@@ -534,13 +534,13 @@ def test_column_13_is_always_zero() -> None:
     """B37 is latent, and this is why: ``:120`` hard-codes the class column to 0.
 
     MATLAB permutes only columns 1-12, leaving column 13 in ``M``'s original order -- a real
-    defect of the same copy-paste lineage as B2, which **cannot bite in Sync_Beats** because a
-    permutation of a column of zeros is the identity. Only ``Sync_Channels`` ever writes a
+    defect of the same copy-paste lineage as B2, which **cannot bite in sync_beats** because a
+    permutation of a column of zeros is the identity. Only ``sync_channels`` ever writes a
     class, and it cannot run (B1). R4a therefore permutes the full row (identical output); this
     test guards the column-13-is-0 premise that makes that safe. Pin the reason, not the bug.
     """
     for name, (cells, fs) in ALL_CASES.items():
-        got, got_cells = Sync_Beats(cells, fs)
+        got, got_cells = sync_beats(cells, fs)
         for table in [got, *got_cells]:
             if table.size == 0:
                 continue
@@ -559,7 +559,7 @@ def test_the_pos_mat_deletion_test_needs_one_based_rows() -> None:
     ``:152`` reads ``FPT_Cell{j}(pos_mat(pos_mat(:,j) > 0, j), :) = []`` and ``pos_mat`` holds
     MATLAB's **1-based** row numbers, so ``> 0`` means "this beat was matched". Store 0-based
     positions and keep the ``> 0`` test, and the beat that matched at **row 1** is silently
-    exempted from the deletion. ``Sync_R_Peaks`` (Stage 3) did exactly that.
+    exempted from the deletion. ``sync_r_peaks`` (Stage 3) did exactly that.
 
     On real data ``unique`` launders it: the undeleted beat is re-matched on the next outer
     pass and emits a *duplicate* consensus row, which ``unique`` then collapses -- which is why
@@ -574,7 +574,7 @@ def test_the_pos_mat_deletion_test_needs_one_based_rows() -> None:
     the claim, and it needs no reimplementation of the algorithm to say so.
     """
     cells, fs = ALL_CASES["posmat_first_row"]
-    got, _ = Sync_Beats(cells, fs)
+    got, _ = sync_beats(cells, fs)
 
     np.testing.assert_array_equal(got[:, _R_PEAK], [500, 4998, 5802, 6602, 7402])
     assert 4996.0 not in set(got[:, _R_PEAK]), (
@@ -583,12 +583,12 @@ def test_the_pos_mat_deletion_test_needs_one_based_rows() -> None:
     )
 
 
-# ================================================ Annotate_ECG_Multi, the 'QRS' path
+# ================================================ annotate_multi, the 'QRS' path
 
 
 @pytest.mark.parametrize("record", ORACLE_RECORDS)
 def test_the_second_sync_beats_is_idempotent(record: str) -> None:
-    """D2. ``'QRS'`` runs ``Sync_Beats`` **twice**, and the second pass is a no-op -- measured.
+    """D2. ``'QRS'`` runs ``sync_beats`` **twice**, and the second pass is a no-op -- measured.
 
     The per-lead loop at ``annotate_ecg_multi.py:124-135`` calls neither detector for ``'QRS'``,
     so ``:156`` re-syncs tables ``:126`` already synced. It is tempting to call that redundant
@@ -601,11 +601,11 @@ def test_the_second_sync_beats_is_idempotent(record: str) -> None:
     skip the call.
     """
     x, fs, cells = _per_lead_fpts(record)
-    single, single_cells = Sync_Beats(cells, fs)
+    single, single_cells = sync_beats(cells, fs)
 
     with warnings.catch_warnings(), contextlib.redirect_stdout(io.StringIO()):
         warnings.simplefilter("ignore", UserWarning)
-        double, double_cells = Annotate_ECG_Multi(x, fs, "QRS")
+        double, double_cells = annotate_multi(x, fs, "QRS")
 
     np.testing.assert_array_equal(double, single, err_msg=f"{record}: the second pass moved it")
     for k, (got, want) in enumerate(zip(double_cells, single_cells, strict=True), start=1):
@@ -640,7 +640,7 @@ def test_b35_fires_on_real_records_but_not_on_a_clean_twelve_lead() -> None:
         "incartdb__I01",
     ]:
         _x, fs, cells = _per_lead_fpts(record)
-        _synced, synced_cells = Sync_Beats(cells, fs)
+        _synced, synced_cells = sync_beats(cells, fs)
         fabricated[record] = sum(
             int(np.sum([r not in set(c_in[:, _R_PEAK]) for r in c_out[:, _R_PEAK]]))
             for c_in, c_out in zip(cells, synced_cells, strict=True)

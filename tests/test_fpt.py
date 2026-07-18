@@ -24,7 +24,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from ecgdeli._matlab.processing import QRS_Detection
+from ecgdeli.core.processing import detect_qrs
 from ecgdeli.fpt import (
     FPT,
     FPT_COLUMNS,
@@ -226,7 +226,7 @@ def test_zero_based_positions_land_on_the_real_r_peaks() -> None:
     every lead and every beat, and normalised per lead so a large-amplitude lead cannot carry
     the result.
 
-    Pooling is not laziness -- a per-beat version is **not sound**: ``QRS_Detection`` decimates
+    Pooling is not laziness -- a per-beat version is **not sound**: ``detect_qrs`` decimates
     by ``r = floor(fs/400)``, so the R peak can sit one full-rate sample off the true extremum,
     and ``nstdb__118e06`` is the noise record where "the extremum" barely means anything
     per-beat. The aggregate survives both. A ``+1`` adapter passes the round-trip and every
@@ -239,7 +239,7 @@ def test_zero_based_positions_land_on_the_real_r_peaks() -> None:
         signal, fs = real_ecg(record_id)
         for lead in range(signal.shape[1]):
             x = signal[:, lead]
-            raw = QRS_Detection(x, fs)
+            raw = detect_qrs(x, fs)
             if raw.shape[0] < 3:
                 continue
             fpt = FPT.from_matlab(raw)
@@ -340,7 +340,7 @@ def test_from_matlab_accepts_what_matlab_really_emits() -> None:
     assert empty.to_matlab().shape == (0, N_COLUMNS)
 
     # R == 0. Annotate_ECG_Multi.m:82 rejects this, but only on its supplied-FPT path; a
-    # lead-wise table with an undetected R is legal and Sync_Beats handles it.
+    # lead-wise table with an undetected R is legal and sync_beats handles it.
     r_zero = np.zeros((2, N_COLUMNS), dtype=np.float64)
     r_zero[1, Wave.R_PEAK] = 20.0
     assert FPT.from_matlab(r_zero).not_detected[0, Wave.R_PEAK]

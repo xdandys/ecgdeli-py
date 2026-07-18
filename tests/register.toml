@@ -54,7 +54,7 @@ B34 = "replicated"
 B35 = "replicated"
 B36 = "replicated"
 B37 = "dead"
-B38 = "replicated"  # R4b: no fidelity switch in source (matlab_rows written unconditionally); Remove_QRS_single-only, oracle-invisible
+B38 = "replicated"  # R4b: no fidelity switch in source (matlab_rows written unconditionally); remove_qrs_single-only, oracle-invisible
 B39 = "replicated"
 B40 = "replicated"
 B41 = "replicated"
@@ -67,13 +67,13 @@ B47 = "fixed"
 B48 = "replicated"
 
 [coverage]
-# QRS_Detection's stale rms_Dx_base path (B7): no corpus record reaches it, so nothing
+# detect_qrs's stale rms_Dx_base path (B7): no corpus record reaches it, so nothing
 # validates it. That is a legitimate outcome, but it must be written down rather than left
 # as a green test that proves nothing (PORTING-PLAN §6.2, guarded by
 # test_qrs_detection.py::test_the_stale_rms_path_is_recorded_one_way_or_the_other).
 stale_rms_base = "uncovered-but-documented"
 
-# Remove_QRS_single has NO caller in src/ (upstream dead code, ported anyway), so the R0 oracle
+# remove_qrs_single has NO caller in src/ (upstream dead code, ported anyway), so the R0 oracle
 # cannot reach it and test_regression gates none of its arithmetic. Its only numeric parity gate
 # was the Stage-6 MATLAB sweep, retired with the harness in R3a. Its geometry (which branch
 # fires, which index is written, which exception is raised) is pinned by test_remove_waves.py;
@@ -83,7 +83,7 @@ stale_rms_base = "uncovered-but-documented"
 # test_remove_waves.py::test_remove_qrs_single_arithmetic_is_recorded_as_uncovered).
 remove_qrs_single_arithmetic = "uncovered-but-documented"
 
-# Three T_Detection facts whose MATLAB witnesses lived in goldens/stage7, deleted in R3c. Each
+# Three detect_t facts whose MATLAB witnesses lived in goldens/stage7, deleted in R3c. Each
 # needs an input the R0 oracle cannot supply, so it survives as a recorded fact rather than a
 # green test (guarded by test_t_detection.py::test_the_oracle_invisible_branches_are_recorded):
 #
@@ -99,7 +99,7 @@ b15_fs200_crash = "uncovered-but-documented"
 #     record) ever did.
 t_negative_cascade_branch5 = "uncovered-but-documented"
 
-#   * Borrowing Check_T_Wave's isempty(MP_plus) guard as the B23 fix is a no-op: on all 178 NaN
+#   * Borrowing check_t_wave's isempty(MP_plus) guard as the B23 fix is a no-op: on all 178 NaN
 #     leads MP is 0x2, so the guard's own median(MP(:,1)) fallback is NaN again (a 4th
 #     unreachable block). The real door is the length(Ind_QRS_normal)<2 test BEFORE the :220
 #     trim -- what `fixed` repairs. The T_type=NaN boundary itself stays covered by
@@ -122,7 +122,7 @@ b30_repair_tier1 = "0 of 8"
 # >=/<= at remove_qrst.py:122/124, on data with the right marginal geometry.
 e27_multiply_spelling = "19 of 1849"
 
-# Remove_QRS_single's right-clip arm writes [NaN, NaN] into intervalNotSigmoid on 85 of 1849
+# remove_qrs_single's right-clip arm writes [NaN, NaN] into intervalNotSigmoid on 85 of 1849
 # corpus leads (0.3%) -- an arm of an output nothing has ever consumed. The branch is still
 # pinned (test_the_right_clip_leaves_the_third_output_nan); the rarity evidence is this number.
 remove_qrs_single_nan_rows = "85 of 1849"
@@ -141,8 +141,8 @@ b40_single_precision_ulp = "within 1 float32 ULP on 8% of blanked samples"
 # test_the_p_peak_is_numerically_undecidable_on_some_beats finds an EXACT tie (bit-identical
 # |amp|, 22 samples apart) on incartdb__I01 lead 7. What died with the corpus is which way
 # MATLAB's coin LANDED: these two counts, and qtdb__sel104's consequence -- a 1-ULP tie there
-# changed the BEAT COUNT of FPT_MultiChannel from 6 to 5, propagating through Sync_Beats' median
-# and Check_Position_ECG_Waves, so the undecidability is not confined to columns 1-3. Recorded
+# changed the BEAT COUNT of FPT_MultiChannel from 6 to 5, propagating through sync_beats' median
+# and check_wave_positions, so the undecidability is not confined to columns 1-3. Recorded
 # so nobody reads a green suite as proof the port matches MATLAB on a coin-flip.
 e37_tie_leads = "21 of 1849"
 e37_tie_beats = "41 of 24876"
@@ -210,7 +210,7 @@ B36 = "replicated"
 B37 = "dead"
 # B38 was listed output-affecting, but there is NO fidelity switch in source: all three blanking
 # functions write `matlab_rows` unconditionally (remove_qrs_single.py:57/124/140). Its only
-# presentation is in Remove_QRS_single, which has no caller in src/ and is oracle-invisible
+# presentation is in remove_qrs_single, which has no caller in src/ and is oracle-invisible
 # ([coverage].remove_qrs_single_arithmetic). Nothing to keep switchable -> replicated (R4b).
 B38 = "replicated"
 B39 = "replicated"

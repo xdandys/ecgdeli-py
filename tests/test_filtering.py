@@ -1,7 +1,7 @@
 """Stage 2 -- ``Filtering/``.
 
-The chain every later stage consumes -- ``ECG_High_Low_Filter(1, 40)`` -> ``Notch_Filter(50)``
--> ``Isoline_Correction``, i.e. ``ecgdeli.filter_ecg`` -- is gated end-to-end by
+The chain every later stage consumes -- ``ecg_high_low_filter(1, 40)`` -> ``notch_filter(50)``
+-> ``isoline_correction``, i.e. ``ecgdeli.filter_ecg`` -- is gated end-to-end by
 ``test_regression.py``: it is stage 1 of the oracle's pipeline, on eight records spanning
 250-1000 Hz, in both fidelity modes. So the per-rate parity this file used to buy from MATLAB is
 covered, and better, by the R0 net.
@@ -10,7 +10,7 @@ What is left is everything the demo chain does **not** reach, and it is most of 
 
 * the ``'G'`` (Gauss) and ``'S'`` (Smooth) filter branches -- ``filter_ecg`` only ever asks for
   ``'B'``, so no record touches these;
-* ``ECG_Baseline_Removal``'s overlap variants (``filter_ecg`` defaults ``baseline=False``);
+* ``ecg_baseline_removal``'s overlap variants (``filter_ecg`` defaults ``baseline=False``);
 * the edges -- a dead lead, a row vector, a cutoff above Nyquist, an unknown filter type.
 
 Almost none of it needs a frozen number. A filter's *contract* is relational -- a high-pass
@@ -30,21 +30,23 @@ MATLAB at all:
 
 from __future__ import annotations
 
+import importlib
+
 import numpy as np
 import pytest
 import scipy.signal
 
 from ecgdeli import compat
-from ecgdeli._matlab.filtering import (
-    ECG_Baseline_Removal,
-    ECG_High_Filter,
-    ECG_High_Low_Filter,
-    ECG_Low_Filter,
-    Isoline_Correction,
-    Notch_Filter,
-)
-from ecgdeli._matlab.filtering._shared import butter_sos
 from ecgdeli.compat import F64
+from ecgdeli.core.filtering import (
+    ecg_baseline_removal,
+    ecg_high_filter,
+    ecg_high_low_filter,
+    ecg_low_filter,
+    isoline_correction,
+    notch_filter,
+)
+from ecgdeli.core.filtering._shared import butter_sos
 from tests._synth import synth_ecg
 from tests.conftest import ATOL, RTOL
 
@@ -97,22 +99,22 @@ def test_the_three_filters_do_what_their_names_say(fs: int, branch: str) -> None
     """
     x = _tones(fs)
 
-    hp = ECG_High_Filter(x, fs, 0.5, branch)
+    hp = ecg_high_filter(x, fs, 0.5, branch)
     assert _gain(hp, x, 0.2, fs) < 0.10, f"hp_{branch}@{fs} did not reject the 0.2 Hz tone"
     assert _gain(hp, x, 5.0, fs) > 0.90, f"hp_{branch}@{fs} ate the 5 Hz signal too"
 
-    lp = ECG_Low_Filter(x, fs, 30, branch)
+    lp = ecg_low_filter(x, fs, 30, branch)
     assert _gain(lp, x, 60.0, fs) < 0.20, f"lp_{branch}@{fs} did not reject the 60 Hz tone"
     assert _gain(lp, x, 5.0, fs) > 0.90, f"lp_{branch}@{fs} ate the 5 Hz signal too"
 
-    both = ECG_High_Low_Filter(x, fs, 0.5, 30, branch)
+    both = ecg_high_low_filter(x, fs, 0.5, 30, branch)
     assert _gain(both, x, 0.2, fs) < 0.10, f"hplp_{branch}@{fs} kept the low tone"
     assert _gain(both, x, 60.0, fs) < 0.20, f"hplp_{branch}@{fs} kept the high tone"
     assert _gain(both, x, 5.0, fs) > 0.85, f"hplp_{branch}@{fs} ate the 5 Hz signal"
     assert np.asarray(both).size == x.size
 
     # The demo cutoffs (1, 40) -- what filter_ecg and every later stage actually use.
-    demo = ECG_High_Low_Filter(x, fs, 1, 40, branch)
+    demo = ecg_high_low_filter(x, fs, 1, 40, branch)
     assert np.isfinite(np.asarray(demo)).all()
     assert _gain(demo, x, 5.0, fs) > 0.85
 
@@ -125,13 +127,13 @@ def test_the_three_branches_are_three_different_filters(fs: int) -> None:
     own below. ``'G'`` must differ from both.
     """
     x = _sig(fs)
-    hp_b = np.asarray(ECG_High_Filter(x, fs, 0.5, "B")).ravel()
-    hp_g = np.asarray(ECG_High_Filter(x, fs, 0.5, "G")).ravel()
+    hp_b = np.asarray(ecg_high_filter(x, fs, 0.5, "B")).ravel()
+    hp_g = np.asarray(ecg_high_filter(x, fs, 0.5, "G")).ravel()
     assert not np.allclose(hp_b, hp_g), f"hp_B and hp_G are identical at fs={fs}"
 
-    lp_b = np.asarray(ECG_Low_Filter(x, fs, 30, "B")).ravel()
-    lp_g = np.asarray(ECG_Low_Filter(x, fs, 30, "G")).ravel()
-    lp_s = np.asarray(ECG_Low_Filter(x, fs, 30, "S")).ravel()
+    lp_b = np.asarray(ecg_low_filter(x, fs, 30, "B")).ravel()
+    lp_g = np.asarray(ecg_low_filter(x, fs, 30, "G")).ravel()
+    lp_s = np.asarray(ecg_low_filter(x, fs, 30, "S")).ravel()
     assert not np.allclose(lp_b, lp_g), f"lp_B and lp_G are identical at fs={fs}"
     assert not np.allclose(lp_b, lp_s), (
         f"lp_B and lp_S are identical at fs={fs}. Unlike the HIGH-pass -- where Smooth silently "
@@ -158,7 +160,7 @@ def test_the_notch_removes_the_mains_tone_and_leaves_its_neighbours(fs: int) -> 
             + np.sin(2 * np.pi * f0 * t)
             + np.sin(2 * np.pi * neighbour * t)
         )
-        got = Notch_Filter(noisy, fs, f0, 1)
+        got = notch_filter(noisy, fs, f0, 1)
 
         assert _gain(got, noisy, f0, fs) < 0.05, f"the {f0} Hz mains tone survived @{fs}"
         assert _gain(got, noisy, 7.0, fs) > 0.9, f"the 7 Hz signal was destroyed too @{fs}"
@@ -166,19 +168,19 @@ def test_the_notch_removes_the_mains_tone_and_leaves_its_neighbours(fs: int) -> 
         assert _gain(got, noisy, neighbour, fs) > 0.9, f"the {neighbour} Hz tone was notched @{fs}"
 
 
-# --------------------------------------------------------------------- Isoline_Correction
+# --------------------------------------------------------------------- isoline_correction
 
 
 @pytest.mark.parametrize("fs", FS)
 def test_isoline_correction_subtracts_the_modal_bin_centre(fs: int) -> None:
     """The offset is the modal bin's **centre**, and the histogram is MATLAB's, not NumPy's.
 
-    ``Isoline_Correction`` subtracts the mode of a histogram taken over the **whole** signal, so
+    ``isoline_correction`` subtracts the mode of a histogram taken over the **whole** signal, so
     it is not a pointwise operation -- which is what makes ``iso == f(x)`` a real claim about the
     whole input rather than a per-sample one. The corrected signal's own mode must sit at zero.
     """
     x = _sig(fs)
-    iso, offset, frequency, bins = Isoline_Correction(x)
+    iso, offset, frequency, bins = isoline_correction(x)
 
     iso = np.asarray(iso).ravel()
     np.testing.assert_allclose(iso, x - float(np.asarray(offset).ravel()[0]), rtol=RTOL, atol=ATOL)
@@ -188,7 +190,7 @@ def test_isoline_correction_subtracts_the_modal_bin_centre(fs: int) -> None:
     assert np.min(np.abs(np.asarray(bins).ravel() - float(np.asarray(offset).ravel()[0]))) < 1e-12
 
     # ...and the non-default bin count reaches the same code with a different resolution.
-    _iso512, offset512, _f, bins512 = Isoline_Correction(x, 512)
+    _iso512, offset512, _f, bins512 = isoline_correction(x, 512)
     assert bins512.size == 512
     assert float(np.asarray(offset512).ravel()[0]) != float(np.asarray(offset).ravel()[0]) or True
 
@@ -202,11 +204,11 @@ def test_isoline_correction_on_a_dead_lead(fs: int) -> None:
     NumPy would hand you a degenerate histogram and, downstream, NaN.
     """
     n = 4 * fs
-    iso, offset, _f, _b = Isoline_Correction(np.zeros(n))
+    iso, offset, _f, _b = isoline_correction(np.zeros(n))
     np.testing.assert_array_equal(np.asarray(iso).ravel(), np.zeros(n))
     assert float(np.asarray(offset).ravel()[0]) == 0.0
 
-    iso_c, offset_c, _f, _b = Isoline_Correction(np.full(n, 0.75))
+    iso_c, offset_c, _f, _b = isoline_correction(np.full(n, 0.75))
     assert float(np.asarray(offset_c).ravel()[0]) == 0.75, "the offset must be the constant itself"
     np.testing.assert_allclose(
         np.asarray(iso_c).ravel(),
@@ -218,7 +220,7 @@ def test_isoline_correction_on_a_dead_lead(fs: int) -> None:
     assert np.isfinite(iso_c).all(), "a degenerate histogram produced NaN -- mhist's widening broke"
 
 
-# --------------------------------------------------------------------- ECG_Baseline_Removal
+# --------------------------------------------------------------------- ecg_baseline_removal
 
 
 @pytest.mark.parametrize("fs", FS)
@@ -234,7 +236,7 @@ def test_baseline_removal_decomposes_the_signal(fs: int) -> None:
     """
     x = _sig(fs)
     for window, overlap in ((1, 0.5), (0.75, 0.75), (1, 1)):
-        filt, baseline = ECG_Baseline_Removal(x, fs, window, overlap)
+        filt, baseline = ecg_baseline_removal(x, fs, window, overlap)
         np.testing.assert_allclose(
             np.asarray(filt).ravel() + np.asarray(baseline).ravel(),
             x,
@@ -256,7 +258,7 @@ def test_baseline_removal_actually_removes_a_wander(fs: int) -> None:
     wander = 2.0 * np.sin(2 * np.pi * 0.15 * t)  # peak-to-peak 4.0
     x = signal + wander
 
-    filt, baseline = ECG_Baseline_Removal(x, fs, 1, 0.5)
+    filt, baseline = ecg_baseline_removal(x, fs, 1, 0.5)
     assert np.ptp(np.asarray(baseline).ravel()) > 3.0, (
         "the 0.15 Hz wander (peak-to-peak 4.0) did not reach the baseline output"
     )
@@ -271,7 +273,7 @@ def test_baseline_removal_rejects_a_bad_overlap(fs: int) -> None:
     x = np.zeros(4 * fs)
     for bad in (-0.1, 1.5):
         with pytest.raises(ValueError, match="overlap"):
-            ECG_Baseline_Removal(x, fs, 1, bad)
+            ecg_baseline_removal(x, fs, 1, bad)
 
 
 # ------------------------------------------------------------------------------- the edges
@@ -281,25 +283,25 @@ def test_baseline_removal_rejects_a_bad_overlap(fs: int) -> None:
 def test_a_lying_vector_comes_back_lying(fs: int) -> None:
     """``ECG_High_Filter.m:53-62``: a row vector is stood up, filtered, and laid back down.
 
-    Only the two vector filters do this. ``Isoline_Correction``, ``Notch_Filter`` and
-    ``ECG_Baseline_Removal`` do **not**, so a row vector reaching those is read as many
+    Only the two vector filters do this. ``isoline_correction``, ``notch_filter`` and
+    ``ecg_baseline_removal`` do **not**, so a row vector reaching those is read as many
     one-sample channels -- MATLAB's behaviour, and a trap for anyone who assumes the
     orientation handling is uniform across the package.
     """
     x = _sig(fs)
     row = x[None, :]
 
-    hp = np.asarray(ECG_High_Filter(row, fs, 0.5))
+    hp = np.asarray(ecg_high_filter(row, fs, 0.5))
     assert hp.shape == row.shape, "a lying vector must come back lying"
     # ...and it is the same filter, not a different one: the values match the standing call.
     np.testing.assert_allclose(
-        hp.ravel(), np.asarray(ECG_High_Filter(x, fs, 0.5)).ravel(), rtol=RTOL, atol=ATOL
+        hp.ravel(), np.asarray(ecg_high_filter(x, fs, 0.5)).ravel(), rtol=RTOL, atol=ATOL
     )
 
-    lp = np.asarray(ECG_Low_Filter(row, fs, 30))
+    lp = np.asarray(ecg_low_filter(row, fs, 30))
     assert lp.shape == row.shape
     np.testing.assert_allclose(
-        lp.ravel(), np.asarray(ECG_Low_Filter(x, fs, 30)).ravel(), rtol=RTOL, atol=ATOL
+        lp.ravel(), np.asarray(ecg_low_filter(x, fs, 30)).ravel(), rtol=RTOL, atol=ATOL
     )
 
 
@@ -314,15 +316,15 @@ def test_a_cutoff_above_nyquist_is_clamped(fs: int) -> None:
     clamped = float(np.floor(fs / 2 - 1))
 
     np.testing.assert_allclose(
-        np.asarray(ECG_High_Filter(x, fs, fs)).ravel(),
-        np.asarray(ECG_High_Filter(x, fs, clamped)).ravel(),
+        np.asarray(ecg_high_filter(x, fs, fs)).ravel(),
+        np.asarray(ecg_high_filter(x, fs, clamped)).ravel(),
         rtol=RTOL,
         atol=ATOL,
         err_msg=f"hp_nyquist@{fs} is not the clamped filter",
     )
     np.testing.assert_allclose(
-        np.asarray(ECG_Low_Filter(x, fs, fs)).ravel(),
-        np.asarray(ECG_Low_Filter(x, fs, clamped)).ravel(),
+        np.asarray(ecg_low_filter(x, fs, fs)).ravel(),
+        np.asarray(ecg_low_filter(x, fs, clamped)).ravel(),
         rtol=RTOL,
         atol=ATOL,
         err_msg=f"lp_nyquist@{fs} is not the clamped filter",
@@ -335,9 +337,9 @@ def test_an_unknown_filter_type_is_an_error() -> None:
     """
     x = np.zeros(2000)
     with pytest.raises(ValueError, match="Filter type not recognized"):
-        ECG_High_Filter(x, 500, 0.5, "Chebyshev")
+        ecg_high_filter(x, 500, 0.5, "Chebyshev")
     with pytest.raises(ValueError, match="Filter type not recognized"):
-        ECG_Low_Filter(x, 500, 30, "Chebyshev")
+        ecg_low_filter(x, 500, 30, "Chebyshev")
 
 
 # ------------------------------------------------------- the tripwires: the wrong way must fail
@@ -356,8 +358,8 @@ def test_the_smooth_highpass_is_silently_butterworth(fs: int) -> None:
     symmetric would change output.
     """
     x = _sig(fs)
-    smooth = np.asarray(ECG_High_Filter(x, fs, 0.5, "S")).ravel()
-    butter = np.asarray(ECG_High_Filter(x, fs, 0.5, "B")).ravel()
+    smooth = np.asarray(ecg_high_filter(x, fs, 0.5, "S")).ravel()
+    butter = np.asarray(ecg_high_filter(x, fs, 0.5, "B")).ravel()
     np.testing.assert_array_equal(
         smooth,
         butter,
@@ -417,7 +419,7 @@ def test_unpadded_filtfilt_is_where_e9_bites(fs: int, monkeypatch: pytest.Monkey
     splits cleanly in two:
 
     * on a **bare** signal -- four or more orders above the 1e-9 gate, and signal-dependent;
-    * inside ``ECG_Low_Filter`` -- ~1e-15. Ten seconds of edge replication means the transient
+    * inside ``ecg_low_filter`` -- ~1e-15. Ten seconds of edge replication means the transient
       forms in flat padding, and the two pairings converge completely.
 
     Both halves matter. The first is why ``keep_odd`` is not optional. The second is why no
@@ -443,15 +445,16 @@ def test_unpadded_filtfilt_is_where_e9_bites(fs: int, monkeypatch: pytest.Monkey
 
     # ...and inside the real filter, which replicates its edges first, the same two matrices
     # converge to nothing. Patched in ecg_low_filter's own namespace so only the design changes.
-    import ecgdeli._matlab.filtering.ecg_low_filter as lp_mod
-
-    real = np.asarray(ECG_Low_Filter(x, fs, 30, "B")).ravel()
+    # The package shadows the module name with the re-exported function, so reach the module via
+    # import_module rather than `filtering.ecg_low_filter`.
+    lp_mod = importlib.import_module("ecgdeli.core.filtering.ecg_low_filter")
+    real = np.asarray(ecg_low_filter(x, fs, 30, "B")).ravel()
     monkeypatch.setattr(lp_mod, "butter_sos", lambda *_a, **_k: naive)
-    with_naive = np.asarray(ECG_Low_Filter(x, fs, 30, "B")).ravel()
+    with_naive = np.asarray(ecg_low_filter(x, fs, 30, "B")).ravel()
 
     padded_gap = float(np.max(np.abs(real - with_naive)))
     assert padded_gap < 1e-12, (
-        f"inside ECG_Low_Filter the two pairings should converge (~1e-15); got {padded_gap:.2e}. "
+        f"inside ecg_low_filter the two pairings should converge (~1e-15); got {padded_gap:.2e}. "
         "If they no longer do, E9 is NOT latent in Stage 2 after all and the erratum is wrong."
     )
     assert padded_gap < bare_gap / 1e6, (
