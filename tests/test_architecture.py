@@ -232,7 +232,7 @@ def test_matlab_core_never_imports_the_facade(path: Path) -> None:
 
     assert not violations, (
         "core/ must not import the 0-based facade -- it would let 0-based "
-        "indices leak into the parity-tested core (DESIGN.md, FPT sentinels):\n  "
+        "indices leak into the parity-tested core (docs/DESIGN.md, FPT sentinels):\n  "
         + "\n  ".join(violations)
     )
 

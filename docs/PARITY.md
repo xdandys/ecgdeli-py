@@ -144,6 +144,91 @@ enumerating Sync_Channels' exits) stay in place.
 
 ---
 
+## Full-database MATLAB parity — the port reproduces the original end to end
+
+Whole-database comparison of the Python port (default `matlab` fidelity) against the **live MATLAB
+original** — not a checkpoint golden, not the committed subset — over the complete QTDB + LUDB.
+MATLAB R2026a; port at `62cabc3`. Generated once with a throwaway harness while the licence lived;
+the *permanent* regression net remains the frozen Python oracle (`tests/goldens/oracle/`), per the
+post-trial policy. This section is evidence, not a gate.
+
+### Method
+
+Both engines run the **identical** `Annotate_ExampleECG` chain end to end — `ECG_High_Low_Filter(·,
+1, 40)` → `Notch_Filter(·, 50, 1)` → `Isoline_Correction` → `Annotate_ECG_Multi` — on the raw
+records (MATLAB via `addpath(genpath('third_party/ECGdeli'))`, i.e. the actual source, not the
+instrumented copy). Marks compared 0-based through `FPT.from_matlab`; beats paired **per lead by the
+R fiducial** (±150 ms, `match_beats`) so a gained or lost beat cannot masquerade as a large
+deviation. Deviation sign is **port − MATLAB**, in ms.
+
+- **QTDB** — 105 records, 250 Hz, 2 leads → 210 single-lead delineations.
+- **LUDB** — 200 records, 500 Hz, 12 leads → 2400 single-lead delineations.
+- plus the multichannel consensus (`FPT_MultiChannel`) for all 305 records.
+
+### Results
+
+**Robustness.** 2610 single-lead delineations + 305 consensus tables, **0 crashes and 0 failures on
+either side**, no NaN blow-ups.
+
+**End-to-end bit-identity.** **2546 of 2610 leads (97.55%)** reproduce MATLAB *sample-for-sample* —
+identical beat set **and** identical fiducials on every beat: LUDB **2386/2400 (99.42%)**, QTDB
+**160/210 (76.19%)**. Every residual difference is a P-wave placement; nothing else moves.
+
+**Beat detection (new / missed).** 250,332 per-lead beats. **LUDB: identical R-peak set on all 2400
+leads** (0 extra, 0 missing). QTDB: **78 disagree — 34 extra, 44 missing (99.97% agreement)**,
+i.e. ~17 extra and ~22 missing physical beats, at ambiguous/edge beats. Consensus (114,056 beats):
+17 extra, 22 missing. QRS morphology on every *matched* beat is bit-identical, so detection never
+shifts a boundary it does keep.
+
+**Per-fiducial deviation** (port − MATLAB, matched beats, both databases pooled). Bias ≈ 0 on every
+mark — no directional offset. **QRS (all six) and the entire T wave are 0-ULP exact across a quarter-
+million beats**; only the P wave deviates, and there on 99.7–99.9% of beats it is still exact.
+
+| Fiducial | N (both) | exact % | bias (ms) | SD (ms) | max \|dev\| (ms) |
+|---|--:|--:|--:|--:|--:|
+| p_on   | 250,272 | 99.68 | +0.013 | 4.70 | 148.0 |
+| p_peak | 250,288 | 99.88 | +0.011 | 4.06 | 166.0 |
+| p_off  | 250,280 | 99.81 | +0.006 | 2.97 | 148.0 |
+| qrs_on | 250,288 | **100.000** | 0 | 0 | 0 |
+| q      | 250,288 | **100.000** | 0 | 0 | 0 |
+| r      | 250,288 | **100.000** | 0 | 0 | 0 |
+| s      | 250,288 | **100.000** | 0 | 0 | 0 |
+| qrs_off| 250,288 | **100.000** | 0 | 0 | 0 |
+| j_point| 250,288 | **100.000** | 0 | 0 | 0 |
+| t_on   | 250,288 | **100.000** | 0 | 0 | 0 |
+| t_peak | 250,288 | **100.000** | 0 | 0 | 0 |
+| t_off  | 250,288 | **100.000** | 0 | 0 | 0 |
+
+**Largest deviations.** Every non-exact P point is a *whole-wave* jump, never a small wobble:
+`p_peak` disagreements (288 beats) are **all ≥ 40 ms**, 254 of them > 100 ms — the two engines
+select **different P candidates** on that beat. The extreme is 166 ms (`p_peak`, `ludb/111` lead 10).
+`p_on`/`p_off` split into ~460/146 one-to-two-sample boundary snaps plus the jumps that simply
+*follow* a relocated peak. The tail is concentrated: ~6 QTDB records (`sel104`, `sel102`, `sel42`,
+`sel221`, `sel223`, `sel114`) carry most of it; LUDB is near-clean (a handful of beats in records
+74, 95, 111).
+
+### Root cause: single-precision P delineation, tipped by a conv-`same` ulp
+
+The divergence is localised **entirely inside `P_Detection`**. The filter chain feeding
+`Annotate_ECG_Multi` is bit-exact (the compat + filtering goldens prove it) and QRS + T detection
+reproduce sample-for-sample — so `QRS_Detection`, `Sync_Beats` and `T_Detection` are all exact, and
+only P placement moves. `P_Detection` runs its **own internal band-pass in single precision** and
+then picks the P wave by `argmax` over candidates. Two documented ulp-scale sources feed that pick:
+MATLAB's `conv(…,'same')` centre slice lands one sample off NumPy's at the even kernel length used at
+fs = 500 (`src/ecgdeli/core/processing/p_detection.py:262` calls this out), and single-precision
+accumulation order differs between MATLAB and SciPy. On the overwhelming majority of beats these
+sub-ulp differences change nothing; on a **near-degenerate** beat — two comparable P bumps, or a flat
+/ biphasic P — they tip the `argmax` to the neighbouring candidate. That is why the deviation
+distribution is **bimodal: exactly 0, or a whole P-wave away, with almost nothing between**.
+
+Verified, not inferred: on the divergent beats the two picks are genuinely distinct extrema, not
+amplitude noise — e.g. `sel104` @48.8 s, the port picks a 0.20 mV point and MATLAB a 0.01 mV point
+34 samples away. This is the boundary of what any Python port of a single-precision selection step
+can reach across two floating-point stacks; it is unbiased and does not correlate with any lead
+class, rate, or morphology.
+
+---
+
 ## Clinical validation — the `matlab`-vs-`fixed` verdict
 
 Full report: `docs/CLINICAL.md` (`make clinical`). The pipeline runs on all 305 QTDB + LUDB

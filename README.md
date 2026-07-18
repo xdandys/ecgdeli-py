@@ -10,7 +10,7 @@ public API, and the `p_morphology` feature layer. Parity is validated bit-for-bi
 R2026a across the corpus, and the delineation is validated clinically against the
 QTDB and LUDB cardiologist annotations (see
 [`docs/CLINICAL.md`](docs/CLINICAL.md)). The design decisions are in
-[`DESIGN.md`](DESIGN.md) and the full bug register in [`docs/PARITY.md`](docs/PARITY.md).
+[`docs/DESIGN.md`](docs/DESIGN.md) and the full bug register in [`docs/PARITY.md`](docs/PARITY.md).
 
 ---
 
@@ -27,7 +27,7 @@ ecgdeli.set_fidelity("fixed")    # opt-in: documented corrections applied
 
 Whether `"fixed"` is genuinely *better* is answered with evidence — delineation metrics against the
 QTDB and LUDB cardiologist annotations in both modes ([`docs/CLINICAL.md`](docs/CLINICAL.md)).
-The rationale is decision **D1** in [`DESIGN.md`](DESIGN.md); the register is
+The rationale is decision **D1** in [`docs/DESIGN.md`](docs/DESIGN.md); the register is
 [`docs/PARITY.md`](docs/PARITY.md).
 
 ## Indexing: the API is 0-based
@@ -36,7 +36,7 @@ The rationale is decision **D1** in [`DESIGN.md`](DESIGN.md); the register is
 detected" sentinel, so a naive `−1` shift would turn it into `-1`, which NumPy reads as the last
 sample: a loud failure quietly becomes a plausible number. The public `FPT` instead carries a
 validity mask and safe accessors, and `fpt.to_matlab()` returns the raw 1-based table. See **D4**
-and "Indexing and the FPT sentinels" in [`DESIGN.md`](DESIGN.md).
+and "Indexing and the FPT sentinels" in [`docs/DESIGN.md`](docs/DESIGN.md).
 
 ---
 
@@ -69,10 +69,11 @@ use (`examples/data/`) are committed.
 ## Layout
 
 The `src/ecgdeli` package layout (the faithful `core/` transliteration, `compat.py`, `fpt.py`) is
-documented in [`DESIGN.md`](DESIGN.md). The rest of the tree:
+documented in [`docs/DESIGN.md`](docs/DESIGN.md). The rest of the tree:
 
 ```
 docs/
+  DESIGN.md         the design decisions (D1, D3, D4, fidelity policy)
   PARITY.md         the bug register (B1-B48) and deviation log
   CLINICAL.md       the clinical-validation report
 tools/
@@ -89,6 +90,14 @@ separately if you want to cross-check against the original.
 
 `ecgdeli` depends only on **numpy**, **scipy** and **pywavelets**. `wfdb` is a
 dev dependency: it fetches the corpus and is never imported by the library.
+
+---
+
+## Authorship
+
+Most of this port was written by an AI model (Claude Opus 4.8), under human direction and review.
+The parity gate and the [`docs/PARITY.md`](docs/PARITY.md) full-database comparison are how that work
+was held to the MATLAB original.
 
 ---
 

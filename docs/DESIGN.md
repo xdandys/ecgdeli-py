@@ -1,7 +1,7 @@
 # ecgdeli-py — design
 
 The design decisions the library is built on. These are **live**: they describe how the code works
-today. The defect register is in `docs/PARITY.md`; the clinical validation is in `docs/CLINICAL.md`.
+today. The defect register is in `PARITY.md`; the clinical validation is in `CLINICAL.md`.
 
 Ported from [KIT-IBT/ECGdeli](https://github.com/KIT-IBT/ECGdeli) at commit `c3738612` (2025-05-27).
 That MATLAB source is not vendored — clone it separately to cross-check against the original.
@@ -35,7 +35,7 @@ ecgdeli.set_fidelity("fixed")    # opt-in: documented fixes applied
 
 - Replicated bugs get a `# PARITY(Bxx):` comment and are **never silently corrected**.
 - Each fix is a separate, flag-guarded branch with a test asserting *both* behaviours.
-- `docs/PARITY.md` is the register: bug ID, MATLAB `file:line`, symptom, replication note, fix
+- `PARITY.md` is the register: bug ID, MATLAB `file:line`, symptom, replication note, fix
   status. `tests/register.toml` carries the machine-checked subset the tests look up.
 
 **Tolerances** (the project gate — `tests/conftest.py`):
@@ -43,7 +43,7 @@ ecgdeli.set_fidelity("fixed")    # opt-in: documented fixes applied
 - Integer sample indices (every FPT column): **exact equality**, with `0` and `NaN` compared as
   sentinels, not numbers.
 - Float signals and intermediates: `rtol=1e-9, atol=1e-12`. A stage that cannot hit these documents
-  why (a handful of IIR-filter paths run at `atol=1e-10`; see `docs/PARITY.md`).
+  why (a handful of IIR-filter paths run at `atol=1e-10`; see `PARITY.md`).
 
 ## Indexing and the FPT sentinels (D4)
 
@@ -103,7 +103,7 @@ by the library.
 
 MATLAB and NumPy disagree in ways that return a *plausible* number instead of raising. `compat.py`
 pins the MATLAB semantics; the full catalog and measured deltas are the compat-semantics table in
-`docs/PARITY.md`. The ones most likely to bite a future change:
+`PARITY.md`. The ones most likely to bite a future change:
 
 - **`decimate(x, r)` is not `x[::r]`** — it uses a length-dependent phase offset
   `nbeg = r - (r*ceil(nd/r) - nd)`, and `r == 1` is an exact passthrough (SciPy filters). Every

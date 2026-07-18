@@ -1,4 +1,4 @@
-"""The FPT model and the 1-based <-> 0-based adapter (DESIGN.md: D4, FPT sentinels).
+"""The FPT model and the 1-based <-> 0-based adapter (docs/DESIGN.md: D4, FPT sentinels).
 
 The round-trip property -- ``to_matlab(to_python(x)) == x`` for randomised tables including
 sentinel cells -- is often called "the test that catches the -1 bug."
@@ -72,7 +72,7 @@ def test_round_trip_random_tables() -> None:
 
 
 class _NaiveAdapter:
-    """The adapter DESIGN.md (FPT sentinels) warns about, implemented exactly as warned.
+    """The adapter docs/DESIGN.md (FPT sentinels) warns about, implemented exactly as warned.
 
     It is here to be *run*, not merely described. It round-trips perfectly and it is
     catastrophically wrong, which is the whole point.

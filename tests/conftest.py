@@ -1,6 +1,6 @@
 """Shared test fixtures, tolerances, and FPT comparison helpers.
 
-Tolerances come straight from DESIGN.md (fidelity policy):
+Tolerances come straight from docs/DESIGN.md (fidelity policy):
 
 * integer sample indices (every FPT column): **exact equality**
 * float signals and intermediates: ``rtol=1e-9, atol=1e-12``
