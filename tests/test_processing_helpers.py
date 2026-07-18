@@ -1,4 +1,4 @@
-"""The four Stage-3 helpers: ``l_operator``, ``check_wave_positions``, ``check_small_rr``,
+"""Four processing helpers: ``l_operator``, ``check_wave_positions``, ``check_small_rr``,
 ``sync_r_peaks``.
 
 End-to-end parity (these all run inside ``annotate_multi``) is covered by

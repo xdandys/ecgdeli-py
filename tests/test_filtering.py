@@ -1,10 +1,10 @@
-"""Stage 2 -- ``Filtering/``.
+"""``Filtering/``.
 
 The chain every later stage consumes -- ``ecg_high_low_filter(1, 40)`` -> ``notch_filter(50)``
 -> ``isoline_correction``, i.e. ``ecgdeli.filter_ecg`` -- is gated end-to-end by
-``test_regression.py``: it is stage 1 of the oracle's pipeline, on eight records spanning
+``test_regression.py``: it is the first stage of the oracle's pipeline, on eight records spanning
 250-1000 Hz, in both fidelity modes. So the per-rate parity this file used to buy from MATLAB is
-covered, and better, by the R0 net.
+covered, and better, by the characterization net.
 
 What is left is everything the demo chain does **not** reach, and it is most of the module:
 
@@ -423,7 +423,7 @@ def test_unpadded_filtfilt_is_where_e9_bites(fs: int, monkeypatch: pytest.Monkey
       forms in flat padding, and the two pairings converge completely.
 
     Both halves matter. The first is why ``keep_odd`` is not optional. The second is why no
-    Stage-2 golden could ever have caught it -- E9 is latent here and lethal one call site away
+    MATLAB golden could ever have caught it -- E9 is latent here and lethal one call site away
     -- and why the next stage to hand ``filtfilt`` an unpadded signal needs to know this first.
 
     The input has to be a signal with **live edges**, and the tone sum is one: it does not end
@@ -455,7 +455,7 @@ def test_unpadded_filtfilt_is_where_e9_bites(fs: int, monkeypatch: pytest.Monkey
     padded_gap = float(np.max(np.abs(real - with_naive)))
     assert padded_gap < 1e-12, (
         f"inside ecg_low_filter the two pairings should converge (~1e-15); got {padded_gap:.2e}. "
-        "If they no longer do, E9 is NOT latent in Stage 2 after all and the erratum is wrong."
+        "If they no longer do, E9 is NOT latent in the filters after all and the erratum is wrong."
     )
     assert padded_gap < bare_gap / 1e6, (
         f"the padding is supposed to swallow the difference: bare {bare_gap:.2e} vs padded "

@@ -1,11 +1,11 @@
-# Clinical validation — Stage 10, gate part 3
+# Clinical validation
 
 Delineation metrics for ECGdeli against the **QTDB** and **LUDB** expert cardiologist annotations, in both fidelity modes. Boundary error is signed **detected - reference** in ms (mean +/- SD); the CSE column is the CSE/IEC 60601-2-51 2*SD tolerance limit, and a fiducial's SD is flagged `OVER` when `2*SD` exceeds it. R-peak matching window +/-150 ms.
 
 - Records scored: 305 of 305 (0 raised and were recorded as failures).
 - **No MATLAB, no goldens** — the reference is PhysioNet's experts. The comparison path is 0-based on both sides, with no `+/-1` (D4).
 - Pipeline: `ECG_High_Low_Filter(sig,1,40)` → `Notch_Filter(sig,50,1)` → `Isoline_Correction` → `Annotate_ECG_Multi`, exactly as `Annotate_ExampleECG.m`.
-- The `matlab`-vs-`fixed` comparison is the point (§6.5). See `porting/PARITY.md` (Stage 10 clinical findings) for which bug-register entries these numbers support and which they argue against.
+- The `matlab`-vs-`fixed` comparison is the point. See `docs/PARITY.md` (clinical findings) for which bug-register entries these numbers support and which they argue against.
 
 
 ## LUDB — per lead (all 12 leads, per-lead expert delineation)
@@ -61,4 +61,3 @@ Delineation metrics for ECGdeli against the **QTDB** and **LUDB** expert cardiol
 - The pipeline hardcodes a **50 Hz notch** (as `Annotate_ExampleECG.m` does), applied uniformly even to the 60 Hz-mains US databases; delineation is robust to residual mains so boundary metrics are not materially affected.
 - QTDB `.q1c` does not mark **T onset**, so `t_on` is `n/a` for QTDB; LUDB marks it.
 - `mean +/- SD` pools every matched beat across all scored records/leads.
-

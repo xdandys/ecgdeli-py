@@ -6,10 +6,10 @@ Reads FPT column 6 (R peak) only; returns ``(Template, posRpeak, ampRpeak, Templ
 
 Registered defects: B8 -- the documented default call ``create_template(sig, fs, FPT)`` is
 unrunnable (empty varargin becomes a char array and brace-indexing throws). B21 -- a dead,
-out-of-bounds column index, unreachable because ``any(T2>=Th)`` is always true; R4a removed its
-transliterated ``else``. The ``randn`` path -- a random template when no beat is rhythmically
-normal (untestable-by-golden; its scalar outputs are still deterministic). B22 -- the QRS
-``Template_matrix`` is never de-meaned. E27 -- the ``1/sqrt(2)`` rotation is a division,
+out-of-bounds column index, unreachable because ``any(T2>=Th)`` is always true; its
+transliterated ``else`` is dropped. The ``randn`` path -- a random template when no beat is
+rhythmically normal (untestable-by-golden; its scalar outputs are still deterministic). B22 --
+the QRS ``Template_matrix`` is never de-meaned. E27 -- the ``1/sqrt(2)`` rotation is a division,
 inherited from ``poincare_score``; do not re-spell it. Do not "fix" randn/B22: both are behind
 the fidelity flag or a random path.
 """
@@ -197,7 +197,7 @@ def create_template(
         Th = mquantile(T2, 0.15)
         # PARITY(B21): the `else` here is unreachable -- Th = quantile(T2, 0.15) <= max(T2), so
         # any(T2 >= Th) is always true. MATLAB's else (``Matrix_ecg`` indexed by beat number,
-        # which runs off the end and raises badsubscript) was removed in R4a; see porting/PARITY.md.
+        # which runs off the end and raises badsubscript) is dropped; see docs/PARITY.md.
         if np.any(T2 >= Th):
             Template = np.asarray(Matrix_ecg[:, T2 >= Th].mean(axis=1))
         if j == nit:

@@ -1,4 +1,4 @@
-"""Stage 9 -- ``create_template``.
+"""``create_template``.
 
 Off the hot path (ported under D2, nothing in ECGdeli calls it), so it has no coverage from
 ``test_regression``. Driven here on real oracle leads across its three runnable forms -- ``'ECG'``,

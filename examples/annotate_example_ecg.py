@@ -9,7 +9,7 @@ A Python port of the toolbox's own ``Annotate_ExampleECG.m``, using **only** the
 4. classifies the P-wave morphology.
 
 The figures index the signal *directly* with the 0-based facade FPT positions -- there is no
-``+1`` / ``-1`` anywhere, which is the whole point of the 0-based API (PORTING-PLAN D4).
+``+1`` / ``-1`` anywhere, which is the whole point of the 0-based API (D4).
 
 By default it runs on ECGdeli's own bundled record, plotting **lead II** -- the clean standard
 rhythm lead. The MATLAB original instead plots lead index 2 (lead III) while naming the variable
@@ -41,9 +41,9 @@ from ecgdeli import PShape, Wave
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 
-# ECGdeli's own bundled example record (12-lead, 1000 Hz), shipped in the submodule -- always
+# ECGdeli's own bundled example record (12-lead, 1000 Hz), vendored under examples/data -- always
 # present, so the example runs straight from a checkout with no corpus download.
-_DEFAULT_SIGNAL = _REPO_ROOT / "porting" / "original" / "Example" / "s0273lre_signal.mat"
+_DEFAULT_SIGNAL = _REPO_ROOT / "examples" / "data" / "s0273lre_signal.mat"
 
 # Standard 12-lead order, for readable titles. A record with a different order still works; only
 # the labels would be off.

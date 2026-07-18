@@ -1,22 +1,20 @@
-"""R0a: freeze the current Python pipeline output as the characterization oracle.
+"""Freeze the current Python pipeline output as the characterization oracle.
 
-The refactor arc (``porting/REFACTOR-PLAN.md``) changes how the library is written, never what
-it computes. The safety net is a *characterization* ("golden-master") oracle: freeze the current,
-known-good output over a representative record set **now**, then require every later stage to
-reproduce it bit-for-bit. This needs no MATLAB -- the corpora already live in ``data/``.
+The safety net is a *characterization* ("golden-master") oracle: freeze the current, known-good
+output over a representative record set, then require the library to keep reproducing it
+bit-for-bit. This needs no MATLAB -- the corpora already live in ``data/``.
 
 Two record sources, in **disjoint id namespaces** so they never collide:
 
 * ``manifest`` -- the 218 curated corpus records (``data/manifest.json``). QTDB entries here are
-  windowed (first 2500 samples); these cross-check against the existing ``full/deep`` MATLAB tree.
+  windowed (first 2500 samples).
 * ``clinical`` -- the full-record LUDB(200)+QTDB(105) set (``data/manifest.clinical.json``, ids
   ``clin__<db>__<stem>``). The full QTDB records (~225k samples) are a *different signal* from the
-  windowed corpus ones, hence the separate namespace. These cross-check against ``broad_clinical``.
+  windowed corpus ones, hence the separate namespace.
 
 Both modes are frozen with an **explicit** ``mode`` key -- never relying on the ``matlab`` default.
 
-Two output roots mirror the deep/broad tiering (the committed golden footprint is already near the
-16 MiB ``check-size`` cap):
+Two output roots:
 
 * ``tests/goldens/oracle/<id>/<mode>.npz`` -- **committed** curated subset (one per (db, fs)),
   the net that survives a fresh clone.

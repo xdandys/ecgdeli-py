@@ -1,4 +1,4 @@
-"""Stage 8 -- ``detect_p``.
+"""``detect_p``.
 
 End-to-end P parity is covered by ``test_regression.py``: the oracle freezes columns 1-3 of the
 consensus and of every lead, on eight records, in both fidelity modes. What is left here is the
@@ -401,8 +401,8 @@ def test_b18_block_after_the_first_throws_badsubscript() -> None:
     ``a > 1`` the global ``p(i,1)`` is an *early* beat, so the test is FALSE where it should be
     TRUE, control falls through to `:799`'s interior slice, and *that* throws badsubscript
     instead of `:788`'s subsassigndimmismatch. Because the (would-be) ``fixed`` arm only swapped
-    one exception for the other on the same beat, R4a dropped the toggle and kept this single
-    replicated path.
+    one exception for the other on the same beat, the toggle is dropped and this single
+    replicated path kept.
 
     Reaching it needs ``numberit == 2``: 54 beats give ``p`` 52 rows (the N-2 rule) and
     ``ceil(52/50) == 2``, so block 2 holds the last two beats while the probe reads the first
@@ -622,8 +622,8 @@ def test_the_template_fallbacks_fire_when_the_template_is_degenerate() -> None:
 
     These two lines are reached by nothing else in the suite -- not by ``test_regression``'s
     eight oracle records in either mode, and not by any of the ~250 synthetic geometries tried
-    while rehoming this file. Their ``fixed``-mode twins at `:833-836` are reached by nothing at
-    all; that gap predates R3c and is recorded in the register.
+    for this file. Their ``fixed``-mode twins at `:833-836` are reached by nothing at
+    all; that gap is recorded in the register.
     """
     fs = 40.0
     assert int(mround(0.1 * fs / 2 * 3)) == 6, "segmint at 40 Hz is no longer 6 samples"
@@ -670,9 +670,9 @@ def test_take_wt_max_zero_refines_the_peak_and_moves_it() -> None:
     within ``+-p_width``, which is a different answer -- asserted here as a delta rather than
     against a frozen table.
 
-    That the two differ is the whole point: the ``else`` half had **zero** ground truth before
-    Stage 8 because ``gen_goldens.m`` called ``detect_p`` with three arguments, so every
-    corpus record exercised only the ``if``.
+    That the two differ is the whole point: the ``else`` half had **zero** MATLAB ground truth,
+    because ``gen_goldens.m`` called ``detect_p`` with three arguments, so every corpus record
+    exercised only the ``if``.
     """
     x = synth_ecg(n_beats=6, rr=0.8)
     fpt = _fq([700.0, 1500.0, 2300.0, 3100.0, 3900.0], dq=9.0)
@@ -748,7 +748,7 @@ def _p_internals(record: str, lead: int) -> tuple[F64, F64, F64, F64, F64]:
 
 
 def test_the_p_peak_is_numerically_undecidable_on_some_beats() -> None:
-    """★ **Stage 8's headline, on a committed record.** See E37.
+    """★ **The headline finding, on a committed record.** See E37.
 
     `:203` sorts the wavelet extrema by ``|amplitude|`` and the winner *becomes* the P peak.
     ``incartdb__I01``, lead 7, RR interval 4: the top two candidates' ``|amplitude|`` are
@@ -825,10 +825,10 @@ def test_the_matlab_side_of_e37_is_recorded_rather_than_implied() -> None:
     """Which way MATLAB's coin lands is unbuyable now, so it is written down.
 
     The 21 lead-records where the port takes the other candidate, and the beat census behind
-    them, were measured against the 1849-lead corpus whose harness died in R3a. Recording them
-    keeps the *shape* of E37 honest: the tie is demonstrable (above), the consequence is not,
-    and nobody should later read a green suite as proof that the port matches MATLAB on a
-    coin-flip.
+    them, were measured against the 1849-lead corpus whose MATLAB harness is now retired.
+    Recording them keeps the *shape* of E37 honest: the tie is demonstrable (above), the
+    consequence is not, and nobody should later read a green suite as proof that the port
+    matches MATLAB on a coin-flip.
     """
     gate_c = register()["gate_c"]
     assert gate_c["e37_tie_leads"] == "21 of 1849"

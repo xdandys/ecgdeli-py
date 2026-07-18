@@ -1,10 +1,7 @@
-# Machine-checked facts migrated out of porting/PARITY.md (refactor stage R2) so the prose
-# can be compressed without breaking tests. Tests that used to grep the register prose now
-# look facts up here instead.
+# Machine-checked facts, so tests look bug statuses up here instead of grepping register prose.
 #
-# Authoritative human narrative still lives in:
-#   * porting/PARITY.md              -- the B1-B48 register table (status + reachability proofs)
-#   * porting/ARCHIVE/PARITY-stages.md -- the per-stage findings and the Gate-C matrices
+# The authoritative human narrative is docs/PARITY.md -- the B1-B48 register table (status +
+# reachability proofs).
 #
 # `status` is a normalized category; PARITY.md carries the precise wording:
 #   replicated -- reproduced bit-for-bit, no fixed arm
@@ -29,14 +26,14 @@ B9 = "fixed"
 B10 = "replicated"
 B11 = "fixed"
 B12 = "replicated"
-B13 = "replicated"  # R4b: R4a collapsed the inert arm (a225937); no `fixed` branch remains
+B13 = "replicated"  # inert arm collapsed (a225937); no `fixed` branch remains
 B14 = "dead"
 B15 = "fixed"
-B16 = "fixed"  # R4b: the R4a gate found `:382` clinical-reachable; the col-6/7 clamp has a fixed arm
+B16 = "fixed"  # `:382` is clinical-reachable; the col-6/7 clamp has a fixed arm
 B17 = "retracted"
-B18 = "replicated"  # R4b: R4a collapsed the inert arm (a225937); no `fixed` branch remains
-B19 = "replicated"  # R4b: R4a collapsed the inert arm (a225937); no `fixed` branch remains
-B20 = "replicated"  # R4b: R4a collapsed the inert arm (a225937); no `fixed` branch remains
+B18 = "replicated"  # inert arm collapsed (a225937); no `fixed` branch remains
+B19 = "replicated"  # inert arm collapsed (a225937); no `fixed` branch remains
+B20 = "replicated"  # inert arm collapsed (a225937); no `fixed` branch remains
 B21 = "dead"
 B22 = "fixed"
 B23 = "fixed"
@@ -54,13 +51,13 @@ B34 = "replicated"
 B35 = "replicated"
 B36 = "replicated"
 B37 = "dead"
-B38 = "replicated"  # R4b: no fidelity switch in source (matlab_rows written unconditionally); remove_qrs_single-only, oracle-invisible
+B38 = "replicated"  # no fidelity switch in source (matlab_rows written unconditionally); remove_qrs_single-only, oracle-invisible
 B39 = "replicated"
 B40 = "replicated"
 B41 = "replicated"
 B42 = "replicated"
 B43 = "replicated"
-B44 = "replicated"  # R4b: rides B13's arm, deleted in R4a (a225937); crash-parity only, no `fixed` branch
+B44 = "replicated"  # rides B13's arm, removed (a225937); crash-parity only, no `fixed` branch
 B45 = "fixed"
 B46 = "fixed"
 B47 = "fixed"
@@ -68,24 +65,23 @@ B48 = "replicated"
 
 [coverage]
 # detect_qrs's stale rms_Dx_base path (B7): no corpus record reaches it, so nothing
-# validates it. That is a legitimate outcome, but it must be written down rather than left
-# as a green test that proves nothing (PORTING-PLAN §6.2, guarded by
+# validates it. That is a legitimate outcome, but it is written down rather than left
+# as a green test that proves nothing (guarded by
 # test_qrs_detection.py::test_the_stale_rms_path_is_recorded_one_way_or_the_other).
 stale_rms_base = "uncovered-but-documented"
 
-# remove_qrs_single has NO caller in src/ (upstream dead code, ported anyway), so the R0 oracle
+# remove_qrs_single has NO caller in src/ (upstream dead code, ported anyway), so the oracle
 # cannot reach it and test_regression gates none of its arithmetic. Its only numeric parity gate
-# was the Stage-6 MATLAB sweep, retired with the harness in R3a. Its geometry (which branch
-# fires, which index is written, which exception is raised) is pinned by test_remove_waves.py;
-# its sample values -- the [-7,7] span, the R/6 first-beat Remove_L, the 60 ms arm, the
-# mmedian(S-R) else-arm -- are pinned by nothing. Recorded rather than left as a green suite
-# implying coverage (guarded by
+# was the retired MATLAB sweep. Its geometry (which branch fires, which index is written, which
+# exception is raised) is pinned by test_remove_waves.py; its sample values -- the [-7,7] span,
+# the R/6 first-beat Remove_L, the 60 ms arm, the mmedian(S-R) else-arm -- are pinned by nothing.
+# Recorded rather than left as a green suite implying coverage (guarded by
 # test_remove_waves.py::test_remove_qrs_single_arithmetic_is_recorded_as_uncovered).
 remove_qrs_single_arithmetic = "uncovered-but-documented"
 
-# Three detect_t facts whose MATLAB witnesses lived in goldens/stage7, deleted in R3c. Each
-# needs an input the R0 oracle cannot supply, so it survives as a recorded fact rather than a
-# green test (guarded by test_t_detection.py::test_the_oracle_invisible_branches_are_recorded):
+# Three detect_t facts with no witness the committed oracle can supply, so each survives as a
+# recorded fact rather than a green test
+# (guarded by test_t_detection.py::test_the_oracle_invisible_branches_are_recorded):
 #
 #   * B15's hardcoded Dx(...,5) (T_Detection.m:478, fix_active("B15")) is out of bounds only when the
 #     wavelet level drops below 5 -- i.e. fs < 224. The oracle's lowest rate is 250 Hz, so
@@ -107,12 +103,11 @@ t_negative_cascade_branch5 = "uncovered-but-documented"
 b23_check_t_wave_guard_noop = "uncovered-but-documented"
 
 [gate_c]
-# Counts the Gate-C negative-control tests reference. Full matrices: ARCHIVE/PARITY-stages.md.
-# Each was measured against a corpus/harness that R3a retired; they survive here as recorded
-# facts because the tests that produced them can no longer run.
+# Counts the negative-control tests reference. Each was measured against the full corpus, whose
+# MATLAB harness is retired; they survive here as recorded facts.
 
 # B30's repair is invisible to every oracle record (and to the fixture written for the bug).
-# Re-measured in R3c on the eight R0 oracle records, replacing the old "0 of 5" Tier-1 count.
+# Measured on the eight committed oracle records.
 b30_repair_tier1 = "0 of 8"
 
 # E27: spelling the Poincare rotation's `/ sqrt(2)` as `* (1/sqrt(2))` is algebraically
@@ -148,22 +143,21 @@ e37_tie_leads = "21 of 1849"
 e37_tie_beats = "41 of 24876"
 
 [taxonomy]
-# R4a classification (refactor stage R4a). Orthogonal to `status` above: `status` records what a
-# bug IS; `class` records its R4a disposition. Reasoning per bug: porting/PARITY.md "R4a taxonomy".
+# Dead-code classification. Orthogonal to `status` above: `status` records what a bug IS;
+# `class` records the disposition of its transliterated dead/inert code. Reasoning per bug:
+# docs/PARITY.md.
 #   dead             -- provably cannot execute under any input (guard is a contradiction or a
-#                       hardcoded constant); deleted in R4a.
+#                       hardcoded constant); the dead block is removed.
 #   inert            -- a sabotage-only toggle whose fixed arm moves 0 corpus leads (synthetic /
-#                       direct-call only); collapsed to the single "matlab" path in R4a.
-#   latent           -- (empty) the R4a candidates B1/B31/B33 turned out to be replicated
-#                       behaviour genuinely reachable via a direct/public call (not the pipeline).
-#                       Removing them would change public-API behaviour and break F1/F3, so R4a
-#                       kept them and reclassified them `replicated`. See porting/PARITY.md.
-#   output-affecting -- moves corpus numbers, or repairs a crash into a value; the switch is KEPT
-#                       (R4c owns the surviving registry). Untouched by R4a.
-#   replicated       -- reproduced bit-for-bit, no fixed arm, no R4a action.
+#                       direct-call only); collapsed to the single "matlab" path.
+#   latent           -- (empty) B1/B31/B33 turned out to be replicated behaviour genuinely
+#                       reachable via a direct/public call (not the pipeline). Removing them would
+#                       change public-API behaviour, so they are reclassified `replicated`.
+#   output-affecting -- moves corpus numbers, or repairs a crash into a value; the switch is KEPT.
+#   replicated       -- reproduced bit-for-bit, no fixed arm.
 #   open             -- not a library defect.
-# B1/B31/B33 were R4a `latent` candidates but are reachable replicated crash-parity via the
-# public API (direct calls / caller-supplied FPT); kept and reclassified `replicated` in R4a.
+# B1/B31/B33 were `latent` candidates but are reachable replicated crash-parity via the
+# public API (direct calls / caller-supplied FPT); kept and reclassified `replicated`.
 B1 = "replicated"
 B2 = "dead"
 B3 = "output-affecting"
@@ -180,7 +174,7 @@ B12 = "dead"
 B13 = "inert"
 B14 = "dead"
 B15 = "output-affecting"
-# B16: PARITY proved it unreachable on the 218-corpus, but the R4a full-corpus gate found it
+# B16: PARITY proved it unreachable on the 218-corpus, but the full-corpus gate found it
 # fires on the clinical set (qtdb/sele0112 beat 1070). Reclassified dead -> output-affecting; kept.
 B16 = "output-affecting"
 # B17: the retry loop (fixed arm retracted, so both modes run the xor branch) is dead on the
@@ -211,7 +205,7 @@ B37 = "dead"
 # B38 was listed output-affecting, but there is NO fidelity switch in source: all three blanking
 # functions write `matlab_rows` unconditionally (remove_qrs_single.py:57/124/140). Its only
 # presentation is in remove_qrs_single, which has no caller in src/ and is oracle-invisible
-# ([coverage].remove_qrs_single_arithmetic). Nothing to keep switchable -> replicated (R4b).
+# ([coverage].remove_qrs_single_arithmetic). Nothing to keep switchable -> replicated.
 B38 = "replicated"
 B39 = "replicated"
 B40 = "replicated"
@@ -219,7 +213,7 @@ B41 = "replicated"
 B42 = "replicated"
 B43 = "replicated"
 # B44 is B13's second face (equal QRS onsets -> zerocrossings never assigned -> throw). It has
-# no toggle of its own; its only fix was B13's per-beat re-preallocation, removed with B13 in R4a.
+# no toggle of its own; its only fix was B13's per-beat re-preallocation, removed with B13.
 # The matlab crash-parity is kept; 0 corpus leads. Reclassified output-affecting -> inert.
 B44 = "inert"
 B45 = "output-affecting"
@@ -227,15 +221,5 @@ B46 = "output-affecting"
 B47 = "output-affecting"
 # B48 has NO fidelity toggle: _b48_phantom_rows() reproduces MATLAB's phantom-P behaviour
 # unconditionally (no fixed arm; "replicate, document, do not guess"). Removing it would change
-# output on a degenerate FPT, so R4a keeps it -- reclassified inert -> replicated.
+# output on a degenerate FPT, so it is kept -- reclassified inert -> replicated.
 B48 = "replicated"
-
-[r4a]
-# What R4a removed, filled in as each group lands (see git history for the per-group commits).
-# `deleted`  = code excised outright (the `dead` set).
-# `collapsed`= inert sabotage-only toggle removed, single "matlab" path kept (the `inert` set).
-# `latent`   = the `latent` set, removed under the PARITY reachability proof.
-# Each removal was proven bit-identical against tests/goldens/oracle in BOTH modes before landing.
-deleted = ["B2", "B12", "B14", "B21", "B24", "B37"]
-collapsed = ["B13", "B18", "B19", "B20", "B44"]
-latent = []

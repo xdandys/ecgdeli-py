@@ -2,7 +2,7 @@
 
 Captured once from the current, validated ``ecgdeli.compat`` on the deterministic inputs used
 in the corresponding tests (see each test for the input expression). Only the *outputs* are
-frozen; bit-exact MATLAB fidelity is guarded end-to-end by ``test_regression`` (the R0 oracle).
+frozen; bit-exact MATLAB fidelity is guarded end-to-end by ``test_regression`` (the characterization oracle).
 To regenerate: run the primitive on the same input under the current compat and paste the result.
 
 Long single-line array literals below are intentional (repr of the captured vectors).

@@ -1,4 +1,4 @@
-"""Stage 5: ``sync_beats`` -- the cross-channel vote.
+"""``sync_beats`` -- the cross-channel vote.
 
 End-to-end parity (``sync_beats`` runs inside every ``annotate_multi`` call) is covered by
 ``test_regression.py`` -- eight oracle records, 2/12/15-lead, 250-1000 Hz, both fidelity modes.
@@ -534,8 +534,8 @@ def test_column_13_is_always_zero() -> None:
     MATLAB permutes only columns 1-12, leaving column 13 in ``M``'s original order -- a real
     defect of the same copy-paste lineage as B2, which **cannot bite in sync_beats** because a
     permutation of a column of zeros is the identity. Only ``sync_channels`` ever writes a
-    class, and it cannot run (B1). R4a therefore permutes the full row (identical output); this
-    test guards the column-13-is-0 premise that makes that safe. Pin the reason, not the bug.
+    class, and it cannot run (B1). The port therefore permutes the full row (identical output);
+    this test guards the column-13-is-0 premise that makes that safe. Pin the reason, not the bug.
     """
     for name, (cells, fs) in ALL_CASES.items():
         got, got_cells = sync_beats(cells, fs)
@@ -552,12 +552,12 @@ def test_column_13_is_always_zero() -> None:
 
 
 def test_the_pos_mat_deletion_test_needs_one_based_rows() -> None:
-    """★ E23. The bug the Stage-3 port actually shipped, pinned as positive behaviour.
+    """★ E23. The bug the port actually shipped, pinned as positive behaviour.
 
     ``:152`` reads ``FPT_Cell{j}(pos_mat(pos_mat(:,j) > 0, j), :) = []`` and ``pos_mat`` holds
     MATLAB's **1-based** row numbers, so ``> 0`` means "this beat was matched". Store 0-based
     positions and keep the ``> 0`` test, and the beat that matched at **row 1** is silently
-    exempted from the deletion. ``sync_r_peaks`` (Stage 3) did exactly that.
+    exempted from the deletion. ``sync_r_peaks`` did exactly that.
 
     On real data ``unique`` launders it: the undeleted beat is re-matched on the next outer
     pass and emits a *duplicate* consensus row, which ``unique`` then collapses -- which is why
@@ -613,7 +613,7 @@ def test_the_second_sync_beats_is_idempotent(record: str) -> None:
 def test_b35_fires_on_real_records_but_not_on_a_clean_twelve_lead() -> None:
     """★ E24. The record the original gate named is the one that cannot see B35.
 
-    PORTING-PLAN §7 asked for parity "on the 12-lead record". Measured on the oracle records,
+    Parity is required "on the 12-lead record". Measured on the oracle records,
     counting rows in a lead's synced table whose R peak that lead never detected:
 
     ==================================  =========================

@@ -749,7 +749,7 @@ raw_sha256 = [
 [[record]]
 db = "ludb"
 id = "data/1"
-why = "12-lead expert delineation ground truth -- the Stage-10 clinical gate"
+why = "12-lead expert delineation ground truth -- the clinical gate"
 fs = 500
 full_length = false
 mat = "data/mat/ludb__1.mat"

@@ -36,7 +36,7 @@ from ecgdeli.api import (
 )
 from ecgdeli.fpt import FPT, FPT_COLUMNS, MISSING, CellState, Intervals, Wave
 
-__version__ = "0.0.0"
+__version__ = "1.0.0"
 
 __all__ = [
     "FPT",

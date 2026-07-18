@@ -1,4 +1,4 @@
-"""Stage 6 -- ``remove_pqrs``, ``remove_qrst`` and ``remove_qrs_single``.
+"""``remove_pqrs``, ``remove_qrst`` and ``remove_qrs_single``.
 
 ``remove_qrst`` and ``remove_pqrs`` both run inside the pipeline (``p_detection.py:305`` and
 ``t_detection.py:184``), so their end-to-end arithmetic is gated by ``test_regression.py`` on
@@ -80,7 +80,7 @@ def test_the_poincare_rotation_divides_by_sqrt2_and_does_not_multiply() -> None:
     and differ by one ULP, so **no unit test on any input can tell them apart** -- the ULP only
     becomes decisive through the inclusive ``>=``/``<=`` at ``remove_qrst.py:122/124``, on data
     with exactly the right marginal geometry. It took 19 specific corpus leads of 1849, and the
-    sweep that found them is gone (R3a). What CI can still do is refuse to let the division be
+    sweep that found them is gone. What CI can still do is refuse to let the division be
     rewritten as a multiplication.
 
     The measured count lives in ``register.toml`` (``[gate_c] e27_multiply_spelling``) so the
@@ -91,7 +91,7 @@ def test_the_poincare_rotation_divides_by_sqrt2_and_does_not_multiply() -> None:
     assert "/ np.sqrt(2.0)" in src, (
         "poincare_score no longer divides by sqrt(2). If this was a 'simplification' to "
         "`* (1/np.sqrt(2))`, revert it: it is algebraically identical, one ULP different, "
-        "and it silently breaks `perc` on 19 of 1849 corpus records. See PORTING-PLAN E27."
+        "and it silently breaks `perc` on 19 of 1849 corpus records. See E27."
     )
     assert "1 / np.sqrt" not in src and "1/np.sqrt" not in src
 
@@ -100,7 +100,7 @@ def test_the_e27_measurement_is_recorded_rather_than_implied() -> None:
     """A guard that has never been shown to fail is decoration (E14).
 
     The sabotage test that *did* show it failing needed all 1849 corpus leads, and the harness
-    that produced them died in R3a. Rather than let the source-grep above stand as an unbacked
+    that produced them is retired. Rather than let the source-grep above stand as an unbacked
     assertion, the measurement it rests on is recorded in the register -- the same move
     ``stale_rms_base`` made. If someone later decides the grep is paranoid, this is the number
     they have to argue with.
@@ -194,7 +194,7 @@ def test_interval_sigmoid_cannot_see_the_sigmoid_or_the_baseline(
     ``intervalSigmoid`` -- the only ``remove_pqrs`` output the deep sweep ever banked -- does
     not move by one bit.
 
-    A Stage-6 gate built on it alone would have passed both broken ports. ``replaced_signal``,
+    A golden gate built on it alone would have passed both broken ports. ``replaced_signal``,
     the output that *does* constrain them, was banked for **no** corpus lead:
     ``T_Detection.m:65`` returns it into ``signal`` and ``:67``/``:72`` overwrite it before the
     checkpoint fires.
@@ -556,8 +556,8 @@ def test_remove_qrs_single_arithmetic_is_recorded_as_uncovered() -> None:
 
     The function has no caller anywhere in ``src/`` -- it is upstream dead code, ported anyway
     -- so ``test_regression``'s oracle cannot reach it, not even indirectly. The only numeric
-    parity gate it ever had was the Stage-6 MATLAB sweep, and R3a retired the harness that
-    produced it. Its third output had no ground truth at all before Stage 6 and has none now.
+    parity gate it ever had was the MATLAB sweep, and that harness is retired; it
+    produced it. Its third output never had a ground truth.
 
     Everything above pins its *geometry* -- which branch fires, which index is written, which
     exception is raised. Nothing pins its *arithmetic*: the [-7, 7] span, the R/6 first-beat

@@ -12,8 +12,8 @@ before ``Sync_Class`` would be called); no beat clears the vote (``isempty(M)`` 
 
 That enumeration settles B2 -- the ``sort(M(:,3))`` that sorts by P-offset where R was meant.
 It is not an open bug but dead: it sits below both the throw and the empty return, so no input
-reaches it. R4a removed the transliterated block; the reachability proof lives in the register
-(porting/PARITY.md) and in :func:`test_b2_is_dead_code`, which enumerates the three exits. See E26.
+reaches it. The transliterated block is dropped; the reachability proof lives in the register
+(docs/PARITY.md) and in :func:`test_b2_is_dead_code`, which enumerates the three exits. See E26.
 """
 
 from __future__ import annotations
@@ -95,8 +95,8 @@ def sync_channels(FPT_Cell: Sequence[ArrayLike], samplerate: float) -> tuple[F64
     # The loop either throws (B1: a passing vote calls the undefined ``Sync_Class``) or falls
     # through with no beat ever accepted -- so this empty return is the only reachable post-loop
     # path. MATLAB's transliterated sort/unique/check_small_rr block (B2, sorting by P-offset
-    # where R was meant) sat below here, unreachable below the throw, and was removed in R4a.
-    # See porting/PARITY.md.
+    # where R was meant) sat below here, unreachable below the throw, and is dropped.
+    # See docs/PARITY.md.
     return np.zeros((0, _N_COLUMNS)), [np.zeros((0, _N_COLUMNS)) for _ in range(n_channels)]
 
 

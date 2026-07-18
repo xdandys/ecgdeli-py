@@ -1,4 +1,4 @@
-"""Stage 10 -- ``extract_amplitude_features`` / ``extract_interval_features``.
+"""``extract_amplitude_features`` / ``extract_interval_features``.
 
 Both feature functions are off the hot path (only ``Annotate_ExampleECG.m`` calls them). The
 interval features feed ``ecgdeli.annotate(...).intervals()``, so ``test_regression`` exercises

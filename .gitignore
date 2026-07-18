@@ -6,6 +6,10 @@
 # Generated build trees
 /build/
 
+# Local-only copy of the upstream ECGdeli MATLAB source (for manual cross-checking).
+# Not vendored -- fetch it separately; see the provenance commit in DESIGN.md.
+/third_party/
+
 # Python
 .venv/
 __pycache__/

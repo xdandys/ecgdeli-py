@@ -1,4 +1,4 @@
-"""Stage 9 -- ``check_t_wave``.
+"""``check_t_wave``.
 
 Off the hot path: nothing in ECGdeli calls it, so it has no coverage from ``test_regression``.
 It is driven here the way the toolbox would if it did -- each real lead is QRS- and T-detected,

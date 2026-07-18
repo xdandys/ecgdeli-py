@@ -2,7 +2,7 @@
 
 Timing features from an FPT: per-lead durations/intervals (``L x B x 7``) and a cross-lead
 synchronised summary (``B x 8``, the extra column being the Framingham QTc). Nothing in
-ECGdeli calls this; it is a public feature leaf, ported under D2.
+ECGdeli calls this; it is a public feature leaf.
 
 PARITY(B25): the samples-to-milliseconds factor is hard-coded to ``2.*``, correct only at
 fs = 500; on the bundled 1000 Hz example every duration comes out 2x too long. The function

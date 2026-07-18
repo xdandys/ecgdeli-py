@@ -1,8 +1,8 @@
 """Cut the Tier-1 snippets: a small, committed, diverse regression net.
 
-Tier 1 is *not* the validation -- Tier 2 and Tier 3 are (PORTING-PLAN §6.3).
-Tier 1 is the fast net that runs in CI on every push, with no network and no
-MATLAB. Do not mistake a green CI badge for a validated port.
+Tier 1 is *not* the full validation -- the Tier-2/Tier-3 corpus is. Tier 1 is
+the fast net that runs in CI on every push, with no network and no MATLAB. Do
+not mistake a green CI badge for a validated port.
 
 Selection favours **record diversity over lead diversity**: every native sample
 rate, and every morphology class the corpus was built to reach, get a snippet.

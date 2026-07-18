@@ -243,7 +243,7 @@ def _tpos(
                 # PARITY(B12): the right bound is the midpoint to the PREVIOUS R, which lies
                 # before `left`, so the interval is always empty and control always falls to the
                 # fallback cascade below. There is no MATLAB fixed-window arm to be faithful to;
-                # R4a removed the inert _B12_USE_FIXED_WINDOW constant that guarded a would-be fix.
+                # the inert _B12_USE_FIXED_WINDOW constant that guarded a would-be fix is dropped.
                 right = mround(0.5 * (fpt[i - 2, 5] + fpt[i - 1, 5]))
         else:
             right = mround(0.5 * (fpt[i - 1, 5] + fpt[i, 5]))

@@ -105,7 +105,7 @@ def detect_qrs(signal: ArrayLike, samplerate: float, *varargin: str) -> F64:
     # PARITY(B24): MATLAB's documented 'mute' spelling is dead -- `size(varargin,1)` on a 1xN cell
     # is always 1, so only `varargin{1} == 'm'` could mute, and mute gates nothing but `disp`,
     # which the port does not do. So any option other than 'peaksQRS' is accepted and discarded.
-    # R4a dropped the inert `_mute` read; the behaviour is pinned by
+    # The inert `_mute` read is dropped; the behaviour is pinned by
     # test_b24_the_mute_option_cannot_be_spelled.
     flag_posR = bool(varargin) and varargin[0] == "peaksQRS"
 

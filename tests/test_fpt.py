@@ -1,22 +1,18 @@
 """The FPT model and the 1-based <-> 0-based adapter (DESIGN.md: D4, FPT sentinels).
 
-Stage 3's gate names the round-trip property -- ``to_matlab(to_python(x)) == x`` for
-randomised tables including sentinel cells -- and calls it "the test that catches the -1
-bug."
+The round-trip property -- ``to_matlab(to_python(x)) == x`` for randomised tables including
+sentinel cells -- is often called "the test that catches the -1 bug."
 
 **It is not.** ``test_the_round_trip_alone_cannot_prove_the_shift_is_right`` below builds the
-naive adapter the plan warns about, and shows it passing the round-trip perfectly. Any
-injective encoding does; so does a ``+1`` adapter that hands out every position one sample
-late. The round-trip pins that the decode is *reversible*, and nothing whatsoever about
-whether it is *right*.
+naive adapter and shows it passing the round-trip perfectly. Any injective encoding does; so
+does a ``+1`` adapter that hands out every position one sample late. The round-trip pins that
+the decode is *reversible*, and nothing whatsoever about whether it is *right*.
 
-Three tests carry this gate, and only one of them is in the plan:
+Three tests carry this gate:
 
 * the round-trip                            -- reversibility
 * ``test_missing_cells_are_not_usable_indices`` -- the `-1` bug specifically
 * ``test_zero_based_positions_land_on_real_r_peaks`` -- the shift's DIRECTION
-
-See PORTING-PLAN E14.
 """
 
 from __future__ import annotations
@@ -94,9 +90,9 @@ class _NaiveAdapter:
 
 
 def test_the_round_trip_alone_cannot_prove_the_shift_is_right() -> None:
-    """Stage 3's headline gate passes for an adapter that silently reads the last sample.
+    """The round-trip gate passes for an adapter that silently reads the last sample.
 
-    This is the ``test_the_guard_bites`` of Stage 3. Without it, the claim "the round-trip
+    This is the ``test_the_guard_bites`` of the FPT adapter. Without it, the claim "the round-trip
     catches the -1 bug" stays an assertion in a document; with it, the claim is measured and
     false, and the two tests that DO carry the gate are load-bearing rather than decorative.
     """

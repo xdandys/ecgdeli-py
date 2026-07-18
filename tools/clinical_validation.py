@@ -1,10 +1,10 @@
-"""Stage 10, part 3 -- clinical validation of ECGdeli's delineation.
+"""Clinical validation of ECGdeli's delineation.
 
 Runs the exact ``Annotate_ExampleECG.m`` pipeline (frequency filter -> notch ->
 isoline -> ``annotate_multi``) on every QTDB and LUDB record that carries expert
 annotations, in **both** fidelity modes, and reports the standard delineation metrics
 (R-peak sensitivity/PPV; per-fiducial boundary error vs the CSE/IEC limits) side by
-side. This is the payoff for the bug-for-bug fidelity policy (PORTING-PLAN.md §6.5):
+side. This is the payoff for the bug-for-bug fidelity policy (see docs/PARITY.md):
 it turns the bug register into evidence -- does ``fixed`` mode (B11's T off-by-one,
 B9's normal-beat selection, ...) measurably beat ``strict_matlab`` against
 cardiologists, or was the MATLAB behaviour load-bearing?
@@ -59,7 +59,7 @@ from clinical.metrics import (
 REPO = Path(__file__).resolve().parents[1]
 ANN = REPO / "data" / "ann"
 RAW = REPO / "data" / "raw"
-REPORT = REPO / "porting" / "CLINICAL.md"
+REPORT = REPO / "docs" / "CLINICAL.md"
 
 MODES: tuple[Fidelity, ...] = ("matlab", "fixed")
 
@@ -226,7 +226,7 @@ def _error_rows(agg_matlab: Aggregate, agg_fixed: Aggregate) -> list[str]:
 
 def build_report(agg: dict[tuple[str, str, str], Aggregate], meta: dict[str, Any]) -> str:
     lines: list[str] = []
-    lines.append("# Clinical validation — Stage 10, gate part 3\n")
+    lines.append("# Clinical validation\n")
     lines.append(
         "Delineation metrics for ECGdeli against the **QTDB** and **LUDB** expert "
         "cardiologist annotations, in both fidelity modes. Boundary error is signed "
@@ -241,8 +241,8 @@ def build_report(agg: dict[tuple[str, str, str], Aggregate], meta: dict[str, Any
         "comparison path is 0-based on both sides, with no `+/-1` (D4).\n"
         "- Pipeline: `ecg_high_low_filter(sig,1,40)` → `notch_filter(sig,50,1)` → "
         "`isoline_correction` → `annotate_multi`, exactly as `Annotate_ExampleECG.m`.\n"
-        "- The `matlab`-vs-`fixed` comparison is the point (§6.5). See "
-        "`porting/PARITY.md` (Stage 10 clinical findings) for which bug-register entries "
+        "- The `matlab`-vs-`fixed` comparison is the point. See "
+        "`docs/PARITY.md` (clinical findings) for which bug-register entries "
         "these numbers support and which they argue against.\n"
     )
 

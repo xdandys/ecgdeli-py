@@ -1,8 +1,7 @@
 """1:1 transliteration of the ECGdeli MATLAB source.
 
-Each module names its upstream ``.m`` file in its header; the per-function porting history
-(and the original MATLAB-cased names these functions carried before R5) lives in git and in
-``porting/PARITY.md``.
+Each module names its upstream ``.m`` file in its header; the defect register these functions
+replicate is ``docs/PARITY.md``.
 
 Rules for everything under this package, enforced by ``tests/test_architecture.py``:
 

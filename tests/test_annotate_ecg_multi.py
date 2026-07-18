@@ -1,11 +1,11 @@
-"""Stage 5: ``annotate_multi``'s dispatch, and ``sync_channels``, which cannot run.
+"""``annotate_multi``'s dispatch, and ``sync_channels``, which cannot run.
 
-End-to-end ``'QRS'`` parity lives in ``test_regression.py`` (the R0 oracle). This file covers
-the entry point's *edges* -- the flag whitelist, the varargin dispatch, the four hand-written
-``error()`` calls and the two ways their validation is broken (B36) -- and the one function in
-the toolbox that has never been able to execute (B1). The realistic 12-lead signal comes from a
-committed oracle record; every assertion is on behaviour (a raised exception with its measured
-message, a filled column block, a structural invariant), not a frozen FPT.
+End-to-end ``'QRS'`` parity lives in ``test_regression.py`` (the characterization oracle). This
+file covers the entry point's *edges* -- the flag whitelist, the varargin dispatch, the four
+hand-written ``error()`` calls and the two ways their validation is broken (B36) -- and the one
+function in the toolbox that has never been able to execute (B1). The realistic 12-lead signal
+comes from a committed oracle record; every assertion is on behaviour (a raised exception with
+its measured message, a filled column block, a structural invariant), not a frozen FPT.
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ def _annotate(*args: object) -> tuple[F64, list[F64]]:
 
 @pytest.mark.parametrize("flag", ["all", "PQRST", "PQRS", "P", "PT"])
 def test_the_p_flags_run(flag: str) -> None:
-    """All eight flags dispatch. ``'all'`` is the default, so until Stage 8 wired ``detect_p``
+    """All eight flags dispatch. ``'all'`` is the default, so until ``detect_p`` was wired
     a bare ``annotate_multi(signal, fs)`` raised. This asserts only that the dispatch runs
     and fills the P columns; the values are gated against the oracle in ``test_regression.py``.
     """

@@ -34,9 +34,9 @@ test: ## pytest (Tier-1 only; excludes `slow`)
 .PHONY: ci
 ci: lint type test ## The enforceable gate (mirrors .github/workflows/ci.yml)
 
-# ---------------------------------------------------------------- regression oracle (R0a)
-# The characterization net the refactor runs against: freeze the current Python output, then require
-# every later stage to reproduce it. No MATLAB. See porting/REFACTOR-PLAN.md (R0a).
+# ---------------------------------------------------------------- regression oracle
+# The characterization net: freeze the current Python output, then require the library to keep
+# reproducing it. No MATLAB.
 .PHONY: oracle
 oracle: ## Freeze the committed Tier-1 oracle (one record per (db, fs), both modes, self-contained)
 	$(PY) tools/freeze_oracle.py --tier committed --force
@@ -46,7 +46,7 @@ oracle-full: ## Freeze the full gitignored oracle (218 corpus + 305 clinical, bo
 	$(PY) tools/freeze_oracle.py --tier full --records all --jobs $$(nproc)
 
 .PHONY: oracle-check
-oracle-check: ## Run the regression net incl. the @slow R0b MATLAB cross-check
+oracle-check: ## Run the regression net including the @slow full-oracle tier
 	$(UV) run pytest tests/test_regression.py -m 'slow or not slow'
 
 # ---------------------------------------------------------------- corpus
@@ -63,7 +63,7 @@ annotations: ## Fetch + pin the QTDB/LUDB expert annotations (clinical gate, par
 	$(PY) tools/fetch_annotations.py --freeze
 
 .PHONY: clinical
-clinical: ## Score delineation vs QTDB/LUDB experts -> porting/CLINICAL.md
+clinical: ## Score delineation vs QTDB/LUDB experts -> docs/CLINICAL.md
 	$(PY) tools/clinical_validation.py
 
 .PHONY: snippets

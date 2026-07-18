@@ -90,6 +90,40 @@ def _restore(out: npt.ArrayLike, was_1d: bool) -> F64:
     return arr.reshape(-1) if was_1d else arr
 
 
+def _as_fs(fs: float) -> float:
+    """Validate the sampling rate: a positive, finite number of Hz.
+
+    Raises:
+        ValueError: if ``fs`` is not a finite number greater than zero. Left unchecked it flows
+            into window/Nyquist arithmetic deep in the core and surfaces as an opaque numpy
+            warning or an empty result rather than a clear complaint about the rate.
+    """
+    f = float(fs)
+    if not np.isfinite(f) or f <= 0.0:
+        raise ValueError(f"fs must be a positive, finite number in Hz; got {fs!r}")
+    return f
+
+
+def _check_band(low: float, high: float, fs: float) -> None:
+    """Reject band corners a Butterworth design cannot honour (needs ``0 < low < high < fs/2``)."""
+    if not 0 < low < high:
+        raise ValueError(
+            f"band corners must satisfy 0 < low < high; got low={low!r}, high={high!r}"
+        )
+    if high >= fs / 2:
+        raise ValueError(
+            f"high corner must be below the Nyquist frequency fs/2 = {fs / 2:g} Hz; got {high!r}"
+        )
+
+
+def _check_notch(freq: float, width: float, fs: float) -> None:
+    """Reject a notch outside ``(0, fs/2)`` or a non-positive width."""
+    if not 0 < freq < fs / 2:
+        raise ValueError(f"notch freq must be in (0, fs/2 = {fs / 2:g}) Hz; got {freq!r}")
+    if width <= 0:
+        raise ValueError(f"notch width must be positive in Hz; got {width!r}")
+
+
 # --------------------------------------------------------------------------- filtering
 
 
@@ -108,8 +142,17 @@ def remove_baseline(
         The wander-subtracted signal, same shape as the input. (The estimated baseline is the
         function's second MATLAB output and is dropped here; reach into
         ``ecgdeli.core.filtering`` if you need it.)
+
+    Raises:
+        ValueError: for a non-positive ``fs``, a non-positive ``window``, or an ``overlap``
+            outside ``[0, 1]`` (see :func:`_as_fs`, :func:`_as_signal`).
     """
     sig = _as_signal(signal)
+    fs = _as_fs(fs)
+    if window <= 0:
+        raise ValueError(f"window must be a positive length in seconds; got {window!r}")
+    if not 0 <= overlap <= 1:
+        raise ValueError(f"overlap must be a fraction in [0, 1]; got {overlap!r}")
     filtered, _baseline = ecg_baseline_removal(sig, fs, window, overlap)
     return _restore(filtered, sig.ndim == 1)
 
@@ -131,8 +174,13 @@ def bandpass_filter(
 
     Returns:
         The filtered signal, same shape as the input.
+
+    Raises:
+        ValueError: for a non-positive ``fs`` or corners not satisfying ``0 < low < high < fs/2``.
     """
     sig = _as_signal(signal)
+    fs = _as_fs(fs)
+    _check_band(low, high, fs)
     return _restore(ecg_high_low_filter(sig, fs, low, high), sig.ndim == 1)
 
 
@@ -149,8 +197,14 @@ def notch_filter(
 
     Returns:
         The notched signal, same shape as the input.
+
+    Raises:
+        ValueError: for a non-positive ``fs``, a ``freq`` outside ``(0, fs/2)``, or a
+            non-positive ``width``.
     """
     sig = _as_signal(signal)
+    fs = _as_fs(fs)
+    _check_notch(freq, width, fs)
     return _restore(_notch_filter(sig, fs, freq, width), sig.ndim == 1)
 
 
@@ -168,8 +222,13 @@ def correct_isoline(signal: npt.ArrayLike, *, bins: int | None = None) -> F64:
     Note:
         The offset is a histogram bin *centre*, not a sample value, so the corrected signal does
         not generally contain an exact zero.
+
+    Raises:
+        ValueError: if ``bins`` is given but is not a positive integer.
     """
     sig = _as_signal(signal)
+    if bins is not None and bins < 1:
+        raise ValueError(f"bins must be a positive integer; got {bins!r}")
     corrected, *_ = isoline_correction(sig, bins)
     return _restore(corrected, sig.ndim == 1)
 
@@ -202,8 +261,16 @@ def filter_ecg(
 
     Returns:
         The filtered signal, same shape as the input.
+
+    Raises:
+        ValueError: for a non-positive ``fs``, corners not satisfying ``0 < low < high < fs/2``,
+            or a ``notch`` outside ``(0, fs/2)``.
     """
     sig = _as_signal(signal)
+    fs = _as_fs(fs)
+    _check_band(low, high, fs)
+    if notch is not None:
+        _check_notch(notch, 1.0, fs)
     x: F64 = sig
     if baseline:
         x, _ = ecg_baseline_removal(x, fs, 1.0, 0.5)
@@ -282,8 +349,8 @@ def annotate(
         An :class:`Annotation` (0-based).
 
     Raises:
-        ValueError: for an unknown ``waves`` flag, or a mis-oriented signal (see
-            :func:`_as_signal`).
+        ValueError: for a non-positive ``fs``, an unknown ``waves`` flag, or a mis-oriented
+            signal (see :func:`_as_fs`, :func:`_as_signal`).
         TypeError: if ``reference`` is not an :class:`FPT`.
     """
     if waves not in _WAVES:
@@ -294,6 +361,7 @@ def annotate(
         )
 
     sig = _as_signal(signal)
+    fs = _as_fs(fs)
     extra: tuple[object, ...] = (waves,) if reference is None else (waves, reference.to_matlab())
 
     multichannel, cell = annotate_multi(sig, fs, *extra)
@@ -354,8 +422,13 @@ def p_morphology(signal: npt.ArrayLike, fs: float, annotation: Annotation) -> PM
 
     Returns:
         A :class:`PMorphology`.
+
+    Raises:
+        ValueError: for a non-positive ``fs`` or a mis-oriented signal (see :func:`_as_fs`,
+            :func:`_as_signal`).
     """
     sig = _as_signal(signal)
+    fs = _as_fs(fs)
     tables = [lead.to_matlab() for lead in annotation.leads]
     pmorph, peaks = p_morphology_core(sig, fs, tables)
     return PMorphology(labels=np.asarray(pmorph).astype(np.int64), peaks=list(peaks))

@@ -535,7 +535,7 @@ def _b17_continue(row: F64, d_filteredsignal: F64, on_i: float) -> bool:
     """``xor(A, B) && p >= on(i)`` -- true only while the candidate is an extremum.
 
     The exact opposite of the entry test, which is why the loop body runs on 0 of 3230 corpus
-    beats. B17's ``and``-branch fix was retracted at Stage 10 (it degraded output), so the
+    beats. B17's ``and``-branch fix was retracted (it degraded output), so the
     ``xor`` branch is the behaviour in BOTH production modes -- the only live path.
     """
     a, b = _b17_predicates(row, d_filteredsignal)
@@ -687,7 +687,7 @@ def _segment_block(p: F64, p_pos: F64, sum_sig: F64, sp: int, segmint: int) -> F
         # PARITY(B18): the CONDITION reads the global ``p`` where block-local ``p_pos`` was meant.
         # In block a>1 the global p(i,1) is an EARLY beat, so this is false where it should be true
         # and control falls to the else below (badsubscript). It cannot change a number -- only
-        # the exception's name -- so R4a dropped the inert ``fixed`` arm and kept this path.
+        # the exception's name -- so the inert ``fixed`` arm is dropped and this path kept.
         probe = p
         if int(probe[i - 1, 0]) + segmint > n:
             d = int(probe[i - 1, 0]) + segmint - n

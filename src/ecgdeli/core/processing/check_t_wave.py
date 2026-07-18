@@ -17,11 +17,11 @@ Registered defects, with fidelity toggles:
   as a count. ``fixed`` repairs the leaf read (mirroring ``t_detection._t_type``); here the
   repair is unambiguous.
 - **B14:** two ~10-line blocks were unreachable -- ``isempty(I_ext2) && ~all(Dy_wave(I_ext2)<0)``
-  is a contradiction, since ``all([])`` is ``true`` in MATLAB. R4a removed them (the proof lives
-  in the register, porting/PARITY.md); each arm now enters directly at the empty-``I_ext2`` case.
+  is a contradiction, since ``all([])`` is ``true`` in MATLAB. They are dropped (the proof lives
+  in the register, docs/PARITY.md); each arm now enters directly at the empty-``I_ext2`` case.
 - **B20:** a misplaced parenthesis, ``round(k*(FPT(:,10)+(1-k)*FPT(:,7)))``, in the S-wave
   L-point arm; the T-onset+QRS-offset and T-onset+R arms group it correctly. Replicated
-  bit-for-bit; its inert ``fixed`` arm was collapsed to this single path in R4a.
+  bit-for-bit; its inert ``fixed`` arm collapses to this single path.
 - **E27:** the Poincare score's ``*1/sqrt(2)*`` is a division; inherited from
   :func:`~ecgdeli.core.processing._shared.poincare_score`.
 
@@ -292,8 +292,8 @@ def _tpeak_pick(
 
     The two arms (positive, negative) are mirror images: the ``if`` fires when ``I_ext2`` is
     empty, and the ``else`` takes the strongest same-signed peak. Kept separate on purpose (the
-    two arms invert; see the module docstring). MATLAB's dead first branch (B14) was removed in
-    R4a, taking the ``I_ext``/``amplitude``/``order`` arguments that only fed it.
+    two arms invert; see the module docstring). MATLAB's dead first branch (B14) is dropped,
+    taking the ``I_ext``/``amplitude``/``order`` arguments that only fed it.
     """
     if positive:
         if I_ext2.size == 0 and np.all(Dy_wave[I_ext2 - 1] < 0):  # fires when empty.

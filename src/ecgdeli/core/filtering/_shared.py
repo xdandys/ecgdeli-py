@@ -101,7 +101,7 @@ def zp2sos(z: F64, p: F64, k: float) -> F64:
     two pairings then differ on edge transients. Within this package the signal is edge-padded
     ten seconds before filtering, so the transient window is flat and both pairings converge --
     but the bug is latent here and lethal one call site away (a Butterworth filtfilt'd without
-    that extension). We use ``keep_odd`` because it is right, not because Stage 2 can feel it.
+    that extension). We use ``keep_odd`` because it is right, not because this package can feel it.
     """
     sos: F64 = np.asarray(scipy.signal.zpk2sos(z, p, k, pairing="keep_odd"), dtype=np.float64)
     return sos

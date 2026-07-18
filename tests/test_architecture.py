@@ -1,15 +1,14 @@
-"""Structural guards. Seeded in Stage 0; they grow teeth as code lands.
-
-Both guards pass trivially on today's near-empty package -- which is the point.
-They are *live from day one*, so the invariant can never be violated in the
-first place, rather than being retrofitted after something has already broken.
+"""Structural guards enforcing the two load-bearing invariants.
 
 * **D4 guard** -- ``core/`` may not import ``fpt.py``. If the 0-based facade
-  leaks into the 1-based parity-tested core, the golden gate is gone (§4.1).
-* **Stage-1 guard** -- no bare NumPy defaults in ``src/``. ``np.round`` is
+  leaks into the 1-based parity-tested core, the golden gate is gone.
+* **no-bare-numpy guard** -- no bare NumPy defaults in ``src/``. ``np.round`` is
   banker's rounding where MATLAB rounds half away from zero; ``np.quantile``
   is linear where MATLAB is Hazen; ``np.std`` is ``ddof=0`` where MATLAB is
   ``ddof=1``. Each is silently wrong, ~30-60 times over. Use ``ecgdeli.compat``.
+
+Each guard has a paired ``test_the_guard_bites`` that runs it against deliberately
+violating source, so a guard can never quietly stop guarding.
 """
 
 from __future__ import annotations
@@ -31,7 +30,7 @@ BANNED_ATTRS: dict[str, dict[str, str]] = {
         "std": "ddof=0; MATLAB std is ddof=1 -> compat.mstd",
         "var": "ddof=0; MATLAB var is ddof=1 -> compat.mvar",
         "argsort": "not stable by default; MATLAB sort is stable -> compat.argsort_stable",
-        # Added in Stage 7. `np.median` AGREES with MATLAB on the value and disagrees on the
+        # `np.median` AGREES with MATLAB on the value and disagrees on the
         # noise: it warns on an empty slice where MATLAB silently returns NaN. That NaN is
         # not an edge case -- it is B23, live on 178 of the 1849 corpus lead-records, and
         # under `-W error` a bare `np.median` turns a replicated bug into a crash.
@@ -145,11 +144,10 @@ def f(x):
 def test_the_guard_bites() -> None:
     """A guard that cannot fail is not a guard, it is decoration.
 
-    Until Stage 2 lands there is no real code in ``core/`` for
-    ``test_no_bare_numpy_defaults`` to scan, so it passes on an empty set and proves
-    nothing. This runs the same logic against source that *is* violating, and pins that all
-    three import styles are caught -- including ``scipy.signal.decimate``, whose two-level
-    attribute chain slipped through the original single-level check.
+    ``test_no_bare_numpy_defaults`` would pass on an empty set if ``core/`` had nothing to scan.
+    This runs the same logic against source that *is* violating, and pins that all three import
+    styles are caught -- including ``scipy.signal.decimate``, whose two-level attribute chain
+    is easy to miss with a single-level check.
     """
     tree = ast.parse(_VIOLATIONS)
     aliases = _import_aliases(tree)
@@ -250,12 +248,11 @@ from ecgdeli import set_fidelity  # legal: the fidelity flag is not the facade
 
 
 def test_the_d4_guard_bites() -> None:
-    """Until Stage 3 the D4 guard was vacuous -- `fpt.py` did not exist to import.
+    """The D4 guard, run against source that IS violating.
 
-    Now it does. This runs the guard against source that IS violating, and pins that all
-    four spellings are caught, including `from ecgdeli import fpt`, which the original
-    single-form check let through. A guard nobody has watched fail is a guard nobody knows
-    works -- the same argument `test_the_guard_bites` makes for its sibling.
+    Pins that all four spellings are caught, including `from ecgdeli import fpt`, which a
+    single-form check would let through. A guard nobody has watched fail is a guard nobody
+    knows works -- the same argument `test_the_guard_bites` makes for its sibling.
     """
     found = set(_facade_imports(ast.parse(_D4_VIOLATIONS), "x"))
     assert len(found) == 4, f"all four spellings must be caught; got {found}"

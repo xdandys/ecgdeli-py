@@ -1,12 +1,12 @@
-"""Stage 4: ``detect_qrs`` + ``check_r_peaks``.
+"""``detect_qrs`` + ``check_r_peaks``.
 
-End-to-end parity on real records lives in ``tests/test_regression.py`` (the R0 oracle, both
-fidelity modes). What is left here is what the oracle's handful of records does *not* exercise:
+End-to-end parity on real records lives in ``tests/test_regression.py`` (the characterization
+oracle, both fidelity modes). What is left here is what the oracle's records do *not* exercise:
 the crash paths, the degenerate-FPT doors, and the ``fixed``-mode arms -- each driven by a
 deterministic synthetic beat train (``tests/_synth.py``) or an analytic edge signal, and each
 asserting a *relationship* (a raised exception, a warning + empty table, a delta between two
 modes) rather than a frozen numeric table. The named bug IDs (B4/B7/B26/B32/B33) index
-``porting/PARITY.md``.
+``docs/PARITY.md``.
 """
 
 from __future__ import annotations

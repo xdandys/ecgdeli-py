@@ -1,4 +1,4 @@
-"""Stage 0 smoke tests: the package imports and the rig's helpers behave."""
+"""Smoke tests: the package imports and its helpers behave."""
 
 from __future__ import annotations
 

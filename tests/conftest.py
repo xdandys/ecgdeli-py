@@ -5,8 +5,7 @@ Tolerances come straight from DESIGN.md (fidelity policy):
 * integer sample indices (every FPT column): **exact equality**
 * float signals and intermediates: ``rtol=1e-9, atol=1e-12``
 
-Any stage that cannot hit these must document why in ``porting/PARITY.md``
-*before* moving on.
+Any path that cannot hit these documents why in ``docs/PARITY.md``.
 """
 
 from __future__ import annotations
@@ -25,25 +24,24 @@ from ecgdeli.fpt import FPT_COLUMNS
 REPO_ROOT = Path(__file__).resolve().parent.parent
 GOLDEN_DIR = REPO_ROOT / "tests" / "goldens"
 
-#: Machine-checked facts (bug statuses, coverage/Gate-C notes) that tests used to grep out of
-#: ``porting/PARITY.md`` prose. Migrated to a fixture in R2 so the prose can be compressed.
+#: Machine-checked facts (bug statuses, coverage notes) that tests look up instead of grepping
+#: ``docs/PARITY.md`` prose.
 REGISTER_PATH = REPO_ROOT / "tests" / "register.toml"
 
-#: Tier-2/Tier-3 goldens are gitignored and generated locally (§6.3).
+#: Tier-2/Tier-3 goldens are gitignored and generated locally.
 GOLDEN_FULL_DIR = Path(os.environ.get("ECGDELI_GOLDEN_ROOT", GOLDEN_DIR / "full"))
 
 RTOL = 1e-9
 ATOL = 1e-12
 
-#: The FPT column layout (§4.1) moved into :mod:`ecgdeli.fpt` in Stage 3, which is where it
-#: belongs -- the package now owns it, and the tests import it rather than keeping a second
-#: copy that could drift.
+#: The FPT column layout lives in :mod:`ecgdeli.fpt` -- the package owns it, and the tests
+#: import it rather than keeping a second copy that could drift.
 __all__ = ["ATOL", "FPT_COLUMNS", "GOLDEN_DIR", "GOLDEN_FULL_DIR", "RTOL", "register"]
 
 
 @lru_cache(maxsize=1)
 def register() -> dict[str, Any]:
-    """The R2 fact fixture (``tests/register.toml``): bug statuses + coverage/Gate-C notes."""
+    """The fact fixture (``tests/register.toml``): bug statuses + coverage notes."""
     with REGISTER_PATH.open("rb") as fh:
         return tomllib.load(fh)
 
@@ -71,7 +69,7 @@ def assert_fpt_equal(actual: npt.ArrayLike, expected: npt.ArrayLike) -> None:
     index is meaningless, and the whole point of the parity gate is that a
     one-sample shift is a failure.
 
-    The two sentinels are compared as sentinels, not as numbers (§4.1):
+    The two sentinels are compared as sentinels, not as numbers:
 
     * ``0``   -- not detected / stage not run
     * ``NaN`` -- detection failed for this beat

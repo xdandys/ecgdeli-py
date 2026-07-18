@@ -127,8 +127,8 @@ def sync_beats(FPT_Cell: Sequence[ArrayLike], samplerate: float) -> tuple[F64, l
                 # for a beat it never detected. So ``FPT_Cell_Synced{i}``, documented as "the
                 # FPT table of every channel", carries values that channel never produced.
                 #
-                # This is the branch FPT_Synced cannot see, which is why Stage 5 banks the
-                # second output. See E24.
+                # This is the branch FPT_Synced cannot see, which is why the second output is
+                # kept. See E24.
                 for lead in range(n_channels):
                     if comp_mat[i, lead]:
                         own: F64 = np.zeros(_N_COLUMNS, dtype=np.float64)
@@ -164,8 +164,8 @@ def sync_beats(FPT_Cell: Sequence[ArrayLike], samplerate: float) -> tuple[F64, l
     #
     # PARITY(B37): MATLAB permutes only columns 1:12, leaving column 13 unsorted -- latent
     # forever because sync_beats hard-codes column 13 to 0, so permuting it or not is the same
-    # row. R4a permutes the full row (output-identical; test_column_13_is_always_zero guards the
-    # column-13-is-0 premise the deletion rests on).
+    # row. Here the full row is permuted (output-identical; test_column_13_is_always_zero guards
+    # the column-13-is-0 premise this rests on).
     ind = argsort_stable(fpt_synced[:, _R_COLUMN])
     fpt_synced = fpt_synced[ind, :]
     cell_arrays = [c[ind, :] for c in cell_arrays]

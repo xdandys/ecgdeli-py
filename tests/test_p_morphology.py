@@ -1,4 +1,4 @@
-"""Stage 11 -- ``p_morphology_core``.
+"""``p_morphology_core``.
 
 ``p_morphology_core`` runs in the pipeline (``ecgdeli.p_morphology``), so its end-to-end output
 -- the PMorph labels and Peaks -- is pinned by ``test_regression.py`` on real records, both
@@ -77,15 +77,12 @@ def test_the_pinned_taps_are_the_two_filters_the_whole_toolbox_has() -> None:
 
     ``p_morphology_core`` hardcodes ``'SampleRate', 1000`` (B27) and ``lpfrequency`` only ever
     takes 15 or 45. So there are **exactly two** FIR tap vectors in the entire toolbox --
-    identical for every record at every sample rate. PORTING-PLAN §9 named reproducing MATLAB's
-    equiripple design as the project's top-severity technical risk; these 925 numbers retired it,
-    because Stage 11 pins the coefficients instead of re-deriving them.
+    identical for every record at every sample rate. Reproducing MATLAB's equiripple design was
+    the top-severity technical risk of the port; these 925 numbers retire it, because the
+    coefficients are pinned rather than re-derived.
 
     The structural facts are checked on ``matlab_taps`` itself -- the vectors in
-    ``_fir_taps.py`` that actually ship -- rather than on a banked copy of them. R3c deleted the
-    copy (``goldens/compat/designfilt_taps.npz``): it duplicated source literals, and the test
-    that read it never compared the two, so it could not have caught a drift between them
-    anyway.
+    ``_fir_taps.py`` that actually ship -- rather than on a banked copy of them.
     """
     t15, t45 = matlab_taps(15.0), matlab_taps(45.0)
     assert t15.size == 470, "15 Hz low-pass: 470 taps"

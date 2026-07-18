@@ -13,7 +13,7 @@ default
     A mismatch is fatal. PhysioNet does occasionally revise a database, and a
     silently-shifted record would silently invalidate every golden generated
     from it -- which is exactly the kind of failure that surfaces as an
-    inexplicable Stage-7 mismatch weeks later.
+    inexplicable mismatch weeks later.
 
 ``wfdb`` is a dev dependency only. ``ecgdeli`` itself never imports it: the
 library reads NumPy arrays, and corpus plumbing has no business inside it.

@@ -7,7 +7,7 @@
 # meaningfully review 600 hashes. So intent lives here, evidence lives there.
 #
 # Every `must` record exists to hit a SPECIFIC branch of ECGdeli's decision
-# cascades (PORTING-PLAN §6.2). The `why` is not documentation -- it is the
+# cascades. The `why` is not documentation -- it is the
 # reason the record is in the corpus at all, and if a branch has no record, the
 # coverage gate has nothing to stand on.
 #
@@ -54,7 +54,7 @@ citation = "Kalyakulina A. et al. LUDB: a new open-access validation set. IEEE A
 sample = 40                             # cardiologist P/QRS/T delineation, per lead
 [[db.ludb.must]]
 id = "data/1"
-why = "12-lead expert delineation ground truth -- the Stage-10 clinical gate"
+why = "12-lead expert delineation ground truth -- the clinical gate"
 
 # ---------------------------------------------------------------------------
 # 250 Hz -- a different wavelet level (x = 3), and the classic benchmark.

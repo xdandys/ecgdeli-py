@@ -1,9 +1,8 @@
-"""Stage 7 -- ``detect_t``.
+"""``detect_t``.
 
-The gate has six parts. R3c severed it from the MATLAB goldens: the corpus checkpoint sweep
-(part 1) and the `fixed`-arm counts (part 3) still read the gitignored Tier-2 ``deep`` tree and
-so skip on a clean clone; everything committed now runs on ``base_ecg()`` (the regenerated
-20 kHz base signal, part 2) or on the R0 oracle records (part 6). Three facts that no committed
+The gate has six parts. The corpus checkpoint sweep (part 1) and the `fixed`-arm counts (part 3)
+read the gitignored Tier-2 ``deep`` MATLAB tree and so skip on a clean clone; everything committed
+runs on ``base_ecg()`` (part 2) or on the oracle records (part 6). Three facts that no committed
 input can reach -- B15's fs<224 crash, ``_cascade_negative`` branch 5, and B23's no-op guard
 borrow -- are recorded in ``register.toml`` (see
 :func:`test_the_oracle_invisible_branches_are_recorded`) rather than left as green tests.
@@ -55,14 +54,14 @@ DEEP_RECORDS = sorted(p.name for p in DEEP.iterdir() if p.is_dir()) if DEEP.exis
 
 TAGS = ("wavelet", "tpos", "isopos_raw", "isopos", "mpsp", "ttype", "tpeak", "delineate", "exit")
 
-#: **Stage 7's one tolerance deviation**, and it is confined to the two float arrays that come
+#: **detect_t's one tolerance deviation**, and it is confined to the two float arrays that come
 #: out of `:65-72`.
 #:
 #: T's input is not a filtered signal, it is a *composition* of five: remove_pqrs, then
 #: ecg_high_low_filter(0.3, 20), then TWO ecg_baseline_removal passes (median windows + a
-#: pchip spline), then a subtraction. Each is exact in isolation -- Stage 2 measured the
-#: filters at 7.0e-13 and Stage 6 measured `replaced_signal` at 2.2e-16 -- but the cascade
-#: accumulates, and the 0.3 Hz high-pass corner is low enough that its edge transient is long.
+#: pchip spline), then a subtraction. Each is exact in isolation -- the filters measure at
+#: 7.0e-13 and `replaced_signal` at 2.2e-16 -- but the cascade accumulates, and the 0.3 Hz
+#: high-pass corner is low enough that its edge transient is long.
 #:
 #: Measured across all 1849 corpus lead-records:
 #:   worst |delta|        2.93e-11   (on a lead of RMS 0.125 -> 2.3e-10 relative)
@@ -105,7 +104,7 @@ def _inputs(g: dict[str, Any]) -> tuple[np.ndarray, float, np.ndarray]:
     Do **not** be tempted to read it from ``QRS_Detection__exit`` instead.
     ``Annotate_ECG_Multi.m:117`` runs ``sync_beats`` **before** `:128` calls ``detect_t``,
     so the table T is handed is the *synced* one, not the per-lead detector's output. They
-    differ (Stage 5, B35: the cross-channel median row is fabricated for missed beats), and
+    differ (B35: the cross-channel median row is fabricated for missed beats), and
     the sweep would fail for a reason that has nothing to do with this stage.
     """
     sig = np.asarray(g["wavelet"]["signal_prefiltered"], dtype=np.float64).ravel()
@@ -153,8 +152,8 @@ def _on_base(fpt_rows: list[list[int]]) -> tuple[np.ndarray, float, np.ndarray]:
 
     The Group-C branches (B13/B19, the degenerate-count and crash doors) are unreachable by any
     corpus record; their witnesses were hand-tuned FPTs laid over one shared 1 kHz base signal.
-    That signal is :func:`tests._synth.base_ecg` -- regenerated from the committed submodule
-    example, not a golden -- and the FPT is a five-to-six-row ``N x 13`` table small enough to
+    That signal is :func:`tests._synth.base_ecg` -- regenerated from the committed example,
+    not a golden -- and the FPT is a five-to-six-row ``N x 13`` table small enough to
     inline. Every onset in column 4 (1-based) was *searched* for its wavelet-crossing effect;
     the numbers are load-bearing, not illustrative.
     """
@@ -177,7 +176,7 @@ def _iso_pair(sig: np.ndarray, fs: float, fpt: np.ndarray) -> tuple[np.ndarray, 
 
 
 @pytest.mark.slow
-@pytest.mark.skipif(not DEEP_RECORDS, reason="run `make goldens-deep`")
+@pytest.mark.skipif(not DEEP_RECORDS, reason="needs the gitignored MATLAB deep tree")
 @pytest.mark.parametrize("record", DEEP_RECORDS)
 def test_every_checkpoint_matches_on_every_corpus_lead(record: str) -> None:
     """Each of the 8 checkpoints, on every lead of every corpus record.
@@ -186,7 +185,7 @@ def test_every_checkpoint_matches_on_every_corpus_lead(record: str) -> None:
     rather than handing back an FPT that is wrong for reasons unknown. `TPOS_vector` in
     particular has to be gated directly -- the +-40 ms refinement in ``_tpeak`` re-derives
     the peak from the original signal and would **launder** an upstream error (E21, which is
-    exactly how a decimate bug survived Stage 4's FPT gate).
+    exactly how a decimate bug survived the QRS-detection FPT gate).
     """
     for lead in _leads(record):
         g = _load_ckpts(lead)
@@ -232,12 +231,12 @@ def test_every_checkpoint_matches_on_every_corpus_lead(record: str) -> None:
 
 
 @pytest.mark.slow
-@pytest.mark.skipif(not DEEP_RECORDS, reason="run `make goldens-deep`")
+@pytest.mark.skipif(not DEEP_RECORDS, reason="needs the gitignored MATLAB deep tree")
 def test_the_sweep_really_covers_1849_lead_records() -> None:
     """A sweep that silently gated nothing would pass every test above.
 
-    Stage 4 shipped two "deadline-bound" golden targets that had never executed (E20). A
-    parametrized test over an empty list is green.
+    A parametrized test over an empty list is green (E20 -- two golden targets once shipped
+    without ever executing).
     """
     n = sum(1 for r in DEEP_RECORDS for lead in _leads(r) if _load_ckpts(lead) is not None)
     assert n == 1849, f"expected 1849 corpus lead-records, found {n}"
@@ -253,8 +252,8 @@ def test_b19_deletes_the_head_and_shifts_the_array_into_a_crash() -> None:
 
     The register has always said "shifts the array -> out-of-bounds later". Nothing had ever
     made MATLAB *do* it: the repair loop runs on **0 of 1849** corpus lead-records (``dIso``,
-    which only exists inside it, is absent from every banked ``@isopos``). Stage 7 bought the
-    observation before the licence expired.
+    which only exists inside it, is absent from every banked ``@isopos``). The observation was
+    bought before the licence expired.
 
     MATLAB, on this fixture: raw ``isoPosition`` has **4** entries with a NaN head; repaired
     has **3**; and MATLAB's ``T_Detection.m:308`` then throws ``MATLAB:badsubscript`` reaching
@@ -364,7 +363,7 @@ def test_b13_second_face_equal_onsets_throw_undefined() -> None:
     ``zerocrossings`` is then never assigned at all, and `:178`'s ``find`` hits an undefined
     variable. Same defect as the stale tail -- the variable is loop-carried -- but on the
     first isoline iteration there is nothing to inherit, so instead of corrupting the answer
-    it throws. Unregistered before Stage 7. Rows 1 and 2 share QRS onset 1970 (column 4);
+    it throws. Rows 1 and 2 share QRS onset 1970 (column 4);
     MATLAB throws ``MATLAB:UndefinedFunction`` at ``T_Detection.m:178``.
     """
     sig, fs, fpt = _on_base(
@@ -398,7 +397,7 @@ _CRASH_ROWS: dict[str, list[list[int]]] = {
 
 @pytest.mark.parametrize("probe", list(_CRASH_ROWS))
 def test_the_unregistered_crash_paths(probe: str) -> None:
-    """Three throws that were not in the register until Stage 7 went looking.
+    """Three throws found while probing ``detect_t``.
 
     * ``:151`` -- the guard asks "is there a full **second** before this beat?" and its fallback
       then takes **half** a second without re-asking. A QRS onset inside the first 0.5 s after
@@ -462,9 +461,9 @@ def test_degenerate_beat_counts(n: int) -> None:
 def test_the_oracle_invisible_branches_are_recorded(key: str) -> None:
     """Three detect_t facts that no committed test can execute -- recorded, not evaporated.
 
-    Their MATLAB witnesses lived in ``goldens/stage7`` and were deleted in R3c; each needs an
-    input the surviving R0 oracle cannot supply, so the finding is preserved in
-    ``register.toml`` rather than left as a green test that would silently stop covering it:
+    Their MATLAB witnesses are gone, and each needs an input the committed oracle cannot supply,
+    so the finding is preserved in ``register.toml`` rather than left as a green test that would
+    silently stop covering it:
 
     * ``b15_fs200_crash`` -- B15's hardcoded ``Dx(...,5)`` (``T_Detection.m:478``, the
       ``fix_active("B15")`` column here) is out of bounds only when the wavelet level drops
@@ -486,7 +485,7 @@ def test_the_oracle_invisible_branches_are_recorded(key: str) -> None:
     )
 
 
-def test_the_stage7_fixtures_are_the_only_thing_that_reaches_these_branches() -> None:
+def test_the_synthetic_fixtures_are_the_only_thing_that_reaches_these_branches() -> None:
     """The claim the whole of Group C rests on: the corpus cannot see B13 or B19.
 
     If this ever fails it is *good* news -- a corpus record now reaches the branch, the
@@ -494,7 +493,7 @@ def test_the_stage7_fixtures_are_the_only_thing_that_reaches_these_branches() ->
     these two bugs are validated by MATLAB fixtures and by nothing else.
     """
     if not DEEP_RECORDS:
-        pytest.skip("run `make goldens-deep`")
+        pytest.skip("needs the gitignored MATLAB deep tree")
     n_iso_nan = 0
     n_dIso = 0
     n = 0
@@ -522,7 +521,7 @@ def test_the_stage7_fixtures_are_the_only_thing_that_reaches_these_branches() ->
 
 
 @pytest.mark.slow
-@pytest.mark.skipif(not DEEP_RECORDS, reason="run `make goldens-deep`")
+@pytest.mark.skipif(not DEEP_RECORDS, reason="needs the gitignored MATLAB deep tree")
 def test_each_fixed_arm_moves_at_least_one_lead() -> None:
     """`fixed` mode has no goldens and never can -- so pin what each arm actually *does*.
 
@@ -568,7 +567,7 @@ def test_each_fixed_arm_moves_at_least_one_lead() -> None:
 
 
 @pytest.mark.slow
-@pytest.mark.skipif(not DEEP_RECORDS, reason="run `make goldens-deep`")
+@pytest.mark.skipif(not DEEP_RECORDS, reason="needs the gitignored MATLAB deep tree")
 def test_fixed_mode_never_raises_on_the_corpus() -> None:
     """`fixed` changes control flow (B23 reroutes the polarity vote, B11 moves every index).
 

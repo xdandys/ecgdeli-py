@@ -1,6 +1,6 @@
-"""Stage 12 -- the public :mod:`ecgdeli.api` facade.
+"""The public :mod:`ecgdeli.api` facade.
 
-These are not parity goldens (the parity of the underlying core is Stages 2/10/11's job). They
+These are not parity goldens (the parity of the underlying core is the core tests' job). They
 prove the *facade* keeps its promises: it forwards to the core faithfully, introduces **no**
 coordinate shift, restores shapes, and enforces the orientation contract. The load-bearing one is
 ``test_annotate_introduces_no_shift`` -- a targeted D4 tripwire for the new bridging layer.
@@ -21,7 +21,7 @@ from ecgdeli.core.filtering import ecg_high_low_filter, isoline_correction, notc
 from ecgdeli.core.processing import annotate_multi, p_morphology_core
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-EXAMPLE_MAT = REPO_ROOT / "porting" / "original" / "Example" / "s0273lre_signal.mat"
+EXAMPLE_MAT = REPO_ROOT / "examples" / "data" / "s0273lre_signal.mat"
 FS = 1000.0
 
 
@@ -153,6 +153,63 @@ def test_single_lead_1d_is_accepted(raw: npt.NDArray[np.float64]) -> None:
     ann = ecgdeli.annotate(raw[:, 0], FS)
     assert ann.n_leads == 1
     assert ann.n_beats > 0
+
+
+def test_orientation_guard_rejects_3d(raw: npt.NDArray[np.float64]) -> None:
+    cube = raw[:, :, None]  # 5000 x 12 x 1 -- neither one lead nor samples x leads
+    with pytest.raises(ValueError, match=r"must be 1-D .* or 2-D"):
+        ecgdeli.bandpass_filter(cube, FS)
+
+
+# --------------------------------------------------------------------------- input validation
+
+
+@pytest.mark.parametrize("bad_fs", [0.0, -1.0, float("inf"), float("nan")])
+def test_bad_fs_raises_a_clean_error(raw: npt.NDArray[np.float64], bad_fs: float) -> None:
+    """A non-positive or non-finite fs is rejected at the facade, not deep in the core."""
+    lead = raw[:, 0]
+    with pytest.raises(ValueError, match="fs must be a positive, finite number"):
+        ecgdeli.bandpass_filter(lead, bad_fs)
+    with pytest.raises(ValueError, match="fs must be a positive, finite number"):
+        ecgdeli.annotate(lead, bad_fs)
+
+
+def test_bad_baseline_params_raise(raw: npt.NDArray[np.float64]) -> None:
+    lead = raw[:, 0]
+    with pytest.raises(ValueError, match="window must be a positive"):
+        ecgdeli.remove_baseline(lead, FS, window=0.0)
+    with pytest.raises(ValueError, match=r"overlap must be a fraction in \[0, 1\]"):
+        ecgdeli.remove_baseline(lead, FS, overlap=-0.1)
+    with pytest.raises(ValueError, match=r"overlap must be a fraction in \[0, 1\]"):
+        ecgdeli.remove_baseline(lead, FS, overlap=1.5)
+
+
+def test_bad_band_corners_raise(raw: npt.NDArray[np.float64]) -> None:
+    lead = raw[:, 0]
+    with pytest.raises(ValueError, match="0 < low < high"):
+        ecgdeli.bandpass_filter(lead, FS, low=50.0, high=40.0)
+    with pytest.raises(ValueError, match="below the Nyquist"):
+        ecgdeli.bandpass_filter(lead, FS, high=600.0)  # 600 >= 500 = fs/2
+    # filter_ecg validates the same corners.
+    with pytest.raises(ValueError, match="0 < low < high"):
+        ecgdeli.filter_ecg(lead, FS, low=50.0, high=40.0)
+
+
+def test_bad_notch_params_raise(raw: npt.NDArray[np.float64]) -> None:
+    lead = raw[:, 0]
+    with pytest.raises(ValueError, match=r"notch freq must be in \(0, fs/2"):
+        ecgdeli.notch_filter(lead, FS, freq=600.0)  # 600 >= 500 = fs/2
+    with pytest.raises(ValueError, match="notch width must be positive"):
+        ecgdeli.notch_filter(lead, FS, width=0.0)
+    # filter_ecg validates the notch when it is not None.
+    with pytest.raises(ValueError, match=r"notch freq must be in \(0, fs/2"):
+        ecgdeli.filter_ecg(lead, FS, notch=600.0)
+
+
+def test_bad_bins_raise(raw: npt.NDArray[np.float64]) -> None:
+    lead = raw[:, 0]
+    with pytest.raises(ValueError, match="bins must be a positive integer"):
+        ecgdeli.correct_isoline(lead, bins=0)
 
 
 # --------------------------------------------------------------------------- p_morphology

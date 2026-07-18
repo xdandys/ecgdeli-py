@@ -5,15 +5,12 @@ A faithful, numerically validated Python port of [**ECGdeli**](https://github.co
 full filtering and processing pipeline: fiducial-point detection and wave
 delineation for P, QRS and T.
 
-**Status: complete (v0.9.0).** All twelve porting stages are done — the full
-filtering and P/QRS/T delineation pipeline, the 0-based public API, and the
-`p_morphology` feature layer. Parity is validated bit-for-bit against MATLAB
+**Status: stable (v1.0.0).** The full filtering and P/QRS/T delineation pipeline, the 0-based
+public API, and the `p_morphology` feature layer. Parity is validated bit-for-bit against MATLAB
 R2026a across the corpus, and the delineation is validated clinically against the
 QTDB and LUDB cardiologist annotations (see
-[`porting/CLINICAL.md`](porting/CLINICAL.md)). The design decisions are in
-[`DESIGN.md`](DESIGN.md), the full bug register in
-[`porting/PARITY.md`](porting/PARITY.md), and the porting history in
-[`porting/ARCHIVE/`](porting/ARCHIVE/).
+[`docs/CLINICAL.md`](docs/CLINICAL.md)). The design decisions are in
+[`DESIGN.md`](DESIGN.md) and the full bug register in [`docs/PARITY.md`](docs/PARITY.md).
 
 ---
 
@@ -29,9 +26,9 @@ ecgdeli.set_fidelity("fixed")    # opt-in: documented corrections applied
 ```
 
 Whether `"fixed"` is genuinely *better* is answered with evidence — delineation metrics against the
-QTDB and LUDB cardiologist annotations in both modes ([`porting/CLINICAL.md`](porting/CLINICAL.md)).
+QTDB and LUDB cardiologist annotations in both modes ([`docs/CLINICAL.md`](docs/CLINICAL.md)).
 The rationale is decision **D1** in [`DESIGN.md`](DESIGN.md); the register is
-[`porting/PARITY.md`](porting/PARITY.md).
+[`docs/PARITY.md`](docs/PARITY.md).
 
 ## Indexing: the API is 0-based
 
@@ -47,25 +44,25 @@ and "Indexing and the FPT sentinels" in [`DESIGN.md`](DESIGN.md).
 
 The port was validated bit-for-bit against ECGdeli MATLAB R2026a across the corpus and
 clinically against QTDB/LUDB cardiologist annotations. The MATLAB generation rig has since been
-retired (see `porting/REFACTOR-PLAN.md`, R3a); the permanent regression net is now a pure-Python
-**characterization oracle** — the current pipeline output, frozen over one record per `(db, fs)`
-in both fidelity modes and re-checked by `tests/test_regression.py`. Refresh it with `make oracle`.
-The committed Tier-1 goldens under `tests/goldens/` remain as fast per-stage regression fixtures.
+retired; the permanent regression net is now a pure-Python **characterization oracle** — the
+current pipeline output, frozen over one record per `(db, fs)` in both fidelity modes and
+re-checked by `tests/test_regression.py`. Refresh it with `make oracle`. The committed Tier-1
+goldens under `tests/goldens/` remain as fast per-stage regression fixtures.
 
 ---
 
 ## Quick start
 
 ```bash
-git clone --recurse-submodules <this-repo-url>
+git clone <this-repo-url>
 cd ecgdeli-py
 uv sync
 
 make ci                   # ruff + mypy --strict + pytest
 ```
 
-Nothing above needs MATLAB or the network: the Tier-1 goldens are committed. The
-`porting/original` submodule supplies an example ECG used by the API tests.
+Nothing above needs MATLAB or the network: the Tier-1 goldens and the example ECG the API tests
+use (`examples/data/`) are committed.
 
 ---
 
@@ -75,23 +72,20 @@ The `src/ecgdeli` package layout (the faithful `core/` transliteration, `compat.
 documented in [`DESIGN.md`](DESIGN.md). The rest of the tree:
 
 ```
+docs/
+  PARITY.md         the bug register (B1-B48) and deviation log
+  CLINICAL.md       the clinical-validation report
 tools/
   corpus.toml       the human-reviewed corpus SPEC (which records, and why)
   corpus.lock.toml  the machine-written evidence (resolved IDs + SHA-256s)
   freeze_oracle.py  freezes the Python characterization oracle (the regression net)
-porting/
-  PARITY.md         the bug register (B1-B48) and deviation log
-  CLINICAL.md       the clinical-validation report
-  REFACTOR-PLAN.md  the plan to turn the port into a lean library
-  ARCHIVE/          the finished porting narrative (staged plan, per-stage findings)
-  original/         the ECGdeli MATLAB source (git submodule)
+examples/
+  data/             the bundled example ECG (ECGdeli's own `s0273lre` record)
 ```
 
-The original MATLAB source is tracked as a submodule:
-
-```bash
-git submodule update --init      # in an existing clone
-```
+The upstream ECGdeli MATLAB source is **not vendored**. The port was made from
+[KIT-IBT/ECGdeli](https://github.com/KIT-IBT/ECGdeli) at commit `c3738612` (2025-05-27); clone it
+separately if you want to cross-check against the original.
 
 `ecgdeli` depends only on **numpy**, **scipy** and **pywavelets**. `wfdb` is a
 dev dependency: it fetches the corpus and is never imported by the library.

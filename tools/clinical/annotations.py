@@ -17,9 +17,8 @@ falls in ``(prev QRS, this QRS)`` and the T wave that falls in ``(this QRS, next
 This is robust to a missing P or T and never invents a fiducial.
 
 **No index shift anywhere.** WFDB samples are 0-based and the :class:`ecgdeli.fpt.FPT`
-facade is 0-based, so the comparison path carries no ``+-1`` (PORTING-PLAN.md D4, gate
-part 3). This module is pure -- it takes plain arrays, never imports ``wfdb`` -- so the
-grammar is unit-testable offline.
+facade is 0-based, so the comparison path carries no ``+-1`` (D4). This module is pure --
+it takes plain arrays, never imports ``wfdb`` -- so the grammar is unit-testable offline.
 """
 
 from __future__ import annotations

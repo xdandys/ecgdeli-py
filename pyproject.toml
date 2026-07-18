@@ -1,6 +1,6 @@
 [project]
 name = "ecgdeli"
-version = "0.9.0"
+dynamic = ["version"]
 description = "A faithful, numerically validated Python port of the KIT-IBT ECGdeli MATLAB ECG delineation toolbox"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -9,7 +9,7 @@ license-files = ["LICENSE"]
 authors = [{ name = "Daniel Strnad" }]
 keywords = ["ecg", "delineation", "qrs", "electrocardiography", "biosignal"]
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Science/Research",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -31,6 +31,11 @@ Homepage = "https://github.com/KIT-IBT/ECGdeli"
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+# Single source of truth for the version: hatchling reads `__version__` from the package,
+# so there is only one place to bump and the two can never drift.
+[tool.hatch.version]
+path = "src/ecgdeli/__init__.py"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/ecgdeli"]
 
@@ -42,7 +47,7 @@ dev = [
     "mypy>=1.11",
     "pre-commit>=3.8",
     # Corpus tooling only. `wfdb` and `tomli-w` are NEVER imported by `ecgdeli`
-    # itself -- they belong to tools/, not to the library. See PORTING-PLAN.md §3.
+    # itself -- they belong to tools/, not to the library.
     "wfdb>=4.1",
     "tomli-w>=1.0",
 ]
@@ -56,21 +61,20 @@ src = ["src", "tools", "tests"]
 select = ["E", "F", "I", "N", "UP", "B", "SIM", "NPY", "RUF"]
 
 [tool.ruff.lint.per-file-ignores]
-# R5 gave the core idiomatic snake_case function names, so N801/N802 no longer apply.
-# But the arguments (N803) and locals (N806) still mirror MATLAB 1:1 -- `X`, `R_Synced`, `WB`,
-# `Dx`, `TPOS` -- and SIM300 (Yoda) stays because the port keeps MATLAB's operand order
-# (`D1<Thl1` / `T2>=Th`) so the comparison diffs line-for-line against the source.
+# The core uses idiomatic snake_case function names, but the arguments (N803) and locals (N806)
+# still mirror MATLAB 1:1 -- `X`, `R_Synced`, `WB`, `Dx`, `TPOS` -- and SIM300 (Yoda) stays
+# because the port keeps MATLAB's operand order (`D1<Thl1` / `T2>=Th`) so the comparison diffs
+# line-for-line against the source.
 "src/ecgdeli/core/**" = ["N803", "N806", "SIM300"]
 
 # The parity tests read MATLAB's OWN dumped variables -- `Dx`, `Bound_A`, `R_type`,
 # `WB`, `H`. Renaming them to snake_case would break the one property that makes a
 # checkpoint bisect cheap: the name in the test is the name in the .m file.
 "tests/test_qrs_detection.py" = ["N803", "N806"]
-# Stage 7. N806 for the MATLAB-cased locals the stage functions return (`Dx`, `TPOS`, `T_type`,
+# N806 for the MATLAB-cased locals the detect_t functions return (`Dx`, `TPOS`, `T_type`,
 # `TPEAK`, ...); N802 because `test_..._the_only_dIso_ever_observed` names the MATLAB variable
 # whose ABSENCE from all 1849 corpus checkpoints is the finding -- spelling it `d_iso` would cut
-# the one link between the test and the thing it is about. (N803 dropped in R3c: the rehomed
-# tests no longer take MATLAB-cased arguments.)
+# the one link between the test and the thing it is about.
 "tests/test_t_detection.py" = ["N802", "N806"]
 
 # ---------------------------------------------------------------- mypy
@@ -92,20 +96,13 @@ testpaths = ["tests"]
 addopts = "-m 'not slow' --strict-markers"
 markers = [
     "slow: Tier-2/Tier-3 tier; needs the gitignored `tests/goldens/full/` tree (skipped by default)",
-    "matlab: requires a live MATLAB license",
 ]
 
 # ---------------------------------------------------------------- coverage
-# `branch = true` makes the gate what Stage 12 always claimed it was -- statement
-# *and* branch coverage on the whole package -- rather than the line-only number
-# the config used to enforce. CI runs `pytest --cov=ecgdeli --cov-branch`, and
-# `fail_under` turns a regression below the floor into a red build.
-#
-# The floor is a justified value just under the achieved combined statement+branch
-# coverage (94.90% once R3c finished rehoming every MATLAB-golden test onto
-# self-generated / oracle vectors and dropped the two oracle-invisible T_Detection
-# arms into register.toml). The ~0.1 margin absorbs the combined-metric granularity
-# without letting a genuinely dropped branch pass unnoticed.
+# `branch = true` gates statement *and* branch coverage on the whole package. CI runs
+# `pytest --cov=ecgdeli --cov-branch`, and `fail_under` turns a regression below the floor
+# into a red build. The floor sits just under the achieved combined coverage (~94.9%); the
+# ~0.1 margin absorbs the combined-metric granularity without letting a dropped branch pass.
 [tool.coverage.run]
 source = ["ecgdeli"]
 branch = true

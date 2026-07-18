@@ -1,10 +1,10 @@
-"""Port of ECGdeli's ``Filtering/`` (Stage 2).
+"""Port of ECGdeli's ``Filtering/``.
 
-Six functions, transliterated 1:1 from ``porting/original/Filtering/``. Channels are
+Six functions, transliterated 1:1 from the ECGdeli MATLAB ``Filtering/`` sources. Channels are
 columns throughout, and ``isoline_correction`` runs at the tail of nearly everything --
-which is why its histogram is the most load-bearing primitive in the stage.
+which is why its histogram is the most load-bearing primitive here.
 
-Two findings from the port are worth carrying in your head while reading this package:
+Two subtleties are worth carrying in your head while reading this package:
 
 * **E9** -- MATLAB's ``zp2sos`` and SciPy's ``zpk2sos`` pair the zeros of a 3rd-order
   Butterworth **low**-pass differently, which also changes ``filtfilt``'s per-section pad

@@ -16,9 +16,8 @@ destroy the only ground truth the port has. Every fix is therefore:
 MATLAB behaviour and a golden proves it. `fixed` — a corrected branch exists
 behind the flag. `dead` — unreachable MATLAB code; documented, not ported.
 
-Entries B1–B26 were seeded from the original bug register (now in
-`porting/ARCHIVE/PORTING-PLAN.md §10`). B27–B48 and the corrections were found while building the
-port and verified against MATLAB R2026a.
+Entries B1–B26 were seeded from the original bug register; B27–B48 and the corrections were found
+while building the port and verified against MATLAB R2026a.
 
 ---
 
@@ -147,7 +146,7 @@ enumerating Sync_Channels' exits) stay in place.
 
 ## Clinical validation — the `matlab`-vs-`fixed` verdict
 
-Full report: `porting/CLINICAL.md` (`make clinical`). The pipeline runs on all 305 QTDB + LUDB
+Full report: `docs/CLINICAL.md` (`make clinical`). The pipeline runs on all 305 QTDB + LUDB
 expert-annotated records in both fidelity modes; **no MATLAB, no goldens** — the reference is
 PhysioNet's cardiologists, both sides 0-based (D4). R-peak detection is essentially solved
 (LUDB Se **99.78%** `matlab` / **99.95%** `fixed`, PPV 99.98%). Boundary error vs the experts
@@ -175,8 +174,7 @@ PhysioNet's cardiologists, both sides 0-based (D4). R-peak detection is essentia
 
 Gate: `tests/test_clinical_validation.py` — offline metric tests and a ±1 negative control (a
 one-sample shift must move the boundary error by exactly `1000/fs` ms, the D4 tripwire) always
-run; the slow LUDB-floor tests skip when `data/ann` is absent. Per-arm localisation detail and the
-Gate-C sabotage matrix are in `porting/ARCHIVE/PARITY-stages.md`.
+run; the slow LUDB-floor tests skip when `data/ann` is absent.
 
 ---
 
@@ -223,7 +221,7 @@ a golden, and a test. Every delta below was measured against
 | `mpca_mahal` | 1-component PCA + Mahalanobis → closed form; sign cancels | 1.1e-15 |
 | `mnanmean` | NaN on an all-NaN slice, **without** a warning | exact |
 
-### Why these hide (condensed — full prose in `porting/ARCHIVE/PARITY-stages.md`)
+### Why these hide (condensed)
 
 - **E6 — `decimate` phase.** `decimate(x, r)` starts at `nbeg = r - (r*ceil(nd/r) - nd)`, a
   length-dependent offset, not `x[::r]`. At 1000 Hz (`r = 2`) the naive slice shifts every R peak

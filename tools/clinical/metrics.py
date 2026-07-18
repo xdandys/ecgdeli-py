@@ -1,4 +1,4 @@
-"""Delineation metrics against expert annotations (PORTING-PLAN.md §6.5).
+"""Delineation metrics against expert annotations.
 
 Two families, both computed the standard way:
 

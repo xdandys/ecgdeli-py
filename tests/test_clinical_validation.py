@@ -1,18 +1,18 @@
-"""Stage 10, gate part 3 -- clinical validation.
+"""Clinical validation.
 
 Three layers, in ascending cost:
 
 * **Offline unit tests** (always run): the annotation grammar parser and the metric
   primitives, on hand-built inputs. No network, no corpus.
 * **A ±1 negative control** (always run): a one-sample shift in the compared positions
-  moves the boundary error by exactly ``1000/fs`` ms. This is the guard the plan calls
-  for -- gate part 3 is the one place a stray ``±1`` would be hardest to notice (D4), so
-  the comparison is proven *sensitive* to one, in-tree.
+  moves the boundary error by exactly ``1000/fs`` ms. The clinical comparison is the one
+  place a stray ``±1`` would be hardest to notice (D4), so it is proven *sensitive* to
+  one, in-tree.
 * **The slow gate** (``-m slow``; skipped when ``data/ann`` is empty): runs the real
   pipeline on the fetched expert-annotated records in both fidelity modes and asserts
   R-peak detection clears a floor on LUDB and that ``fixed`` mode actually *moves* the
   T-offset error -- if it did not, B11's repair would be silently inert and this gate
-  would be green for the wrong reason (the §7.1 "sabotage the gate" lesson).
+  would be green for the wrong reason.
 """
 
 from __future__ import annotations

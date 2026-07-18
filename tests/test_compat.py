@@ -11,8 +11,7 @@ tests pin the MATLAB-specific contract of each one on **self-generated** inputs,
   input is a deterministic expression (or an inlined designed signal); the *output* is captured
   once from the current, validated ``compat`` and pasted below. These are change-detectors at
   unit granularity -- the paired "trap" assertions prove the *quirk*, and bit-exact fidelity to
-  MATLAB is guarded end-to-end by ``test_regression`` (the R0 oracle, cross-checked against the
-  permanent MATLAB oracle in R0b).
+  MATLAB is guarded end-to-end by ``test_regression`` (the characterization oracle).
 
 To regenerate a frozen vector, run the primitive on the same deterministic input under the
 current ``compat`` and paste the result. If a frozen test fails after a refactor, either the
@@ -70,8 +69,7 @@ def test_the_divergences_that_justify_this_module() -> None:
     Both sides are computable in Python: MATLAB's answer is a documented constant (and is what
     ``compat`` returns), the naive answer is whatever NumPy gives. So this needs no golden. It
     used to be ``test_goldens.py::test_traps``, which made the same comparison against a banked
-    MATLAB ``.npz``; the ``.npz`` added nothing the constants do not, and R3a retired the
-    harness that produced it.
+    MATLAB ``.npz``; the ``.npz`` added nothing the constants do not.
 
     If one of these ever starts *agreeing*, that is not a green test -- it means the library
     changed under us and the corresponding primitive needs a re-look.
@@ -95,7 +93,7 @@ def test_the_divergences_that_justify_this_module() -> None:
     assert compat.mstd(v) == np.std(v, ddof=1)
     assert not np.isclose(compat.mstd(v), np.std(v)), "numpy's ddof=0 default is the trap"
 
-    # decimate at r == 1: an exact passthrough. THE LANDMINE (PORTING-PLAN §2) -- detect_qrs
+    # decimate at r == 1: an exact passthrough. THE LANDMINE -- detect_qrs
     # computes r = floor(fs/400), so every 500 Hz record (the corpus's most common rate) hits
     # r == 1, and scipy filters the signal before the wavelet ever sees it.
     x = np.sin(2 * np.pi * np.arange(64) / 7)
@@ -335,7 +333,7 @@ def test_mfindpeaks() -> None:
     ],
 )
 def test_mfindpeaks_opts(variant: str, kwargs: dict) -> None:  # type: ignore[type-arg]
-    """Stage 11's findpeaks-with-options, pinned to the validated compat output.
+    """findpeaks-with-options, pinned to the validated compat output.
 
     All four outputs are load-bearing in p_morphology_core (prom/wd feed the PromRel/WidthRel
     biphasic ratios), so all four are checked -- locs exactly, floats at the module tolerance.

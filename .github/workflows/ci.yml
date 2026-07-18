@@ -13,8 +13,8 @@ jobs:
         python-version: ["3.11", "3.12", "3.13"]
 
     steps:
-      # Tier-1 goldens are committed, so CI never touches PhysioNet.
-      # The MATLAB submodule is not needed either -- nothing here runs MATLAB.
+      # Tier-1 goldens and the example ECG are committed, so CI never touches PhysioNet
+      # and never needs the (unvendored) MATLAB source -- nothing here runs MATLAB.
       - uses: actions/checkout@v4
 
       - uses: astral-sh/setup-uv@v5

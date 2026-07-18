@@ -1,6 +1,6 @@
 """Fetch the QTDB + LUDB **expert delineation annotations** and pin them.
 
-The clinical-validation gate (Stage 10, part 3; PORTING-PLAN.md §6.5) compares
+The clinical-validation gate compares
 ECGdeli's delineation against cardiologist annotations. Those annotations are *not*
 fetched by ``fetch_corpus.py`` -- it caches only ``p_signal``. This script adds the
 missing layer: for every QTDB and LUDB record it downloads the signal (reusing the
@@ -12,7 +12,7 @@ Two modes, mirroring ``fetch_corpus.py``:
 
 ``--freeze``
     Resolve the full record lists from PhysioNet, fetch, parse, and write
-    ``tools/annotations.lock.toml`` with a SHA-256 per cached ``.npz`` (§6.3). The
+    ``tools/annotations.lock.toml`` with a SHA-256 per cached ``.npz``. The
     only mode allowed to mint hashes.
 
 default
