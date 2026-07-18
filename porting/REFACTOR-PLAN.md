@@ -322,6 +322,27 @@ stage ends green against the R0 oracle and is sized for one working session.
   single provenance note pointing at git history.
 - **Gate:** pure rename → `test_regression` bit-identical; ruff/mypy clean; architecture test updated and
   green. **Risk:** medium-high churn, but mechanical and output-neutral.
+- **Status (2026-07-18): COMPLETE.** One atomic commit. `git mv _matlab/ → core/` (git tracks all 30
+  as renames) and the 26 functions renamed idiomatically: **verb-first** for the processing detectors
+  (`detect_qrs`/`detect_t`/`detect_p`/`annotate_multi`/`p_morphology_core`/`check_r_peaks`/
+  `check_wave_positions`/`extract_{amplitude,interval}_features`/…) and **noun-form** for the six filter
+  primitives (`ecg_high_low_filter`, `isoline_correction`, `notch_filter`, …), so they stay distinct from
+  the facade's `remove_baseline`/`bandpass_filter`/`correct_isoline`/`notch_filter`. The single
+  facade↔core name clash (`notch_filter`) is resolved with an aliased import in `api.py`.
+  - **The one non-mechanical wrinkle:** re-exporting a function under its own module's name shadows the
+    submodule attribute (`from ecgdeli.core.processing import check_t_wave` now yields the *function*).
+    Tests that reached those submodules were rehomed off the shadow: private-member reads use
+    `from …module import _member`, `monkeypatch` uses `importlib.import_module(...)`, and a `.__file__`
+    source-read uses `importlib.util.find_spec`. All three are shadow-proof at runtime **and** mypy-clean.
+    Aliases whose function was renamed away from the module name (`p_detection`→`detect_p`,
+    `qrs_detection`→`detect_qrs`, `get_p_morphology`→`p_morphology_core`) are not shadowed and were left.
+  - ruff: dropped the moot `N801`/`N802` core ignores; kept `N803`/`N806`/`SIM300` (arguments and locals
+    still mirror MATLAB 1:1). `test_architecture.py` retargeted `MATLAB_PKG`→`CORE_PKG = SRC/"core"`; the
+    `FORBIDDEN_MODULES` facade set is unchanged. `core/__init__` carries the single provenance note; the
+    per-module `.m` headers, the `t_detection.py` "do NOT tidy" block, and `PARITY.md`'s MATLAB-source
+    register keep their MATLAB-cased references verbatim.
+  - Final: **482 passed, 2 skipped**, coverage 94.97% (≥ 94.8), ruff/format/mypy --strict clean,
+    `test_regression` byte-identical in **both** fidelity modes.
 
 ### R6a — Idiomatic internals, numerically neutral
 - Remove the ported `disp` stdout side-effects properly (delete them from the core rather than
