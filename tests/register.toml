@@ -26,14 +26,14 @@ B9 = "fixed"
 B10 = "replicated"
 B11 = "fixed"
 B12 = "replicated"
-B13 = "replicated"  # inert arm collapsed (a225937); no `fixed` branch remains
+B13 = "replicated"  # inert would-be fix; no `fixed` branch, single "matlab" path
 B14 = "dead"
 B15 = "fixed"
 B16 = "fixed"  # `:382` is clinical-reachable; the col-6/7 clamp has a fixed arm
 B17 = "retracted"
-B18 = "replicated"  # inert arm collapsed (a225937); no `fixed` branch remains
-B19 = "replicated"  # inert arm collapsed (a225937); no `fixed` branch remains
-B20 = "replicated"  # inert arm collapsed (a225937); no `fixed` branch remains
+B18 = "replicated"  # inert would-be fix; no `fixed` branch, single "matlab" path
+B19 = "replicated"  # inert would-be fix; no `fixed` branch, single "matlab" path
+B20 = "replicated"  # inert would-be fix; no `fixed` branch, single "matlab" path
 B21 = "dead"
 B22 = "fixed"
 B23 = "fixed"
@@ -57,7 +57,7 @@ B40 = "replicated"
 B41 = "replicated"
 B42 = "replicated"
 B43 = "replicated"
-B44 = "replicated"  # rides B13's arm, removed (a225937); crash-parity only, no `fixed` branch
+B44 = "replicated"  # B13's second face; crash-parity only, no `fixed` branch
 B45 = "fixed"
 B46 = "fixed"
 B47 = "fixed"
@@ -71,8 +71,8 @@ B48 = "replicated"
 stale_rms_base = "uncovered-but-documented"
 
 # remove_qrs_single has NO caller in src/ (upstream dead code, ported anyway), so the oracle
-# cannot reach it and test_regression gates none of its arithmetic. Its only numeric parity gate
-# was the retired MATLAB sweep. Its geometry (which branch fires, which index is written, which
+# cannot reach it and test_regression gates none of its arithmetic. Its numeric parity is checkable
+# only against MATLAB directly. Its geometry (which branch fires, which index is written, which
 # exception is raised) is pinned by test_remove_waves.py; its sample values -- the [-7,7] span,
 # the R/6 first-beat Remove_L, the 60 ms arm, the mmedian(S-R) else-arm -- are pinned by nothing.
 # Recorded rather than left as a green suite implying coverage (guarded by
@@ -103,8 +103,8 @@ t_negative_cascade_branch5 = "uncovered-but-documented"
 b23_check_t_wave_guard_noop = "uncovered-but-documented"
 
 [gate_c]
-# Counts the negative-control tests reference. Each was measured against the full corpus, whose
-# MATLAB harness is retired; they survive here as recorded facts.
+# Counts the negative-control tests reference. Each was measured against the full corpus and is
+# recorded here as a fact the committed oracle cannot re-derive.
 
 # B30's repair is invisible to every oracle record (and to the fixture written for the bug).
 # Measured on the eight committed oracle records.
@@ -134,8 +134,8 @@ b40_single_precision_ulp = "within 1 float32 ULP on 8% of blanked samples"
 # noise -- in MATLAB too -- so the P peak is not determined by the algorithm. The tie itself is
 # still demonstrable on committed data: test_p_detection.py::
 # test_the_p_peak_is_numerically_undecidable_on_some_beats finds an EXACT tie (bit-identical
-# |amp|, 22 samples apart) on incartdb__I01 lead 7. What died with the corpus is which way
-# MATLAB's coin LANDED: these two counts, and qtdb__sel104's consequence -- a 1-ULP tie there
+# |amp|, 22 samples apart) on incartdb__I01 lead 7. What is not reproducible without MATLAB is
+# which way its coin landed: these two counts, and qtdb__sel104's consequence -- a 1-ULP tie there
 # changed the BEAT COUNT of FPT_MultiChannel from 6 to 5, propagating through sync_beats' median
 # and check_wave_positions, so the undecidability is not confined to columns 1-3. Recorded
 # so nobody reads a green suite as proof the port matches MATLAB on a coin-flip.
@@ -143,21 +143,18 @@ e37_tie_leads = "21 of 1849"
 e37_tie_beats = "41 of 24876"
 
 [taxonomy]
-# Dead-code classification. Orthogonal to `status` above: `status` records what a bug IS;
-# `class` records the disposition of its transliterated dead/inert code. Reasoning per bug:
+# Disposition classification. Orthogonal to `status` above: `status` records what a bug IS;
+# `class` records whether it is exposed on the set_fidelity switch. Reasoning per bug:
 # docs/PARITY.md.
 #   dead             -- provably cannot execute under any input (guard is a contradiction or a
-#                       hardcoded constant); the dead block is removed.
-#   inert            -- a sabotage-only toggle whose fixed arm moves 0 corpus leads (synthetic /
-#                       direct-call only); collapsed to the single "matlab" path.
-#   latent           -- (empty) B1/B31/B33 turned out to be replicated behaviour genuinely
-#                       reachable via a direct/public call (not the pipeline). Removing them would
-#                       change public-API behaviour, so they are reclassified `replicated`.
-#   output-affecting -- moves corpus numbers, or repairs a crash into a value; the switch is KEPT.
-#   replicated       -- reproduced bit-for-bit, no fixed arm.
+#                       hardcoded constant); not switchable.
+#   inert            -- a would-be fix moves 0 corpus leads (synthetic / direct-call only); not
+#                       switchable, single "matlab" path.
+#   output-affecting -- moves corpus numbers, or repairs a crash into a value; switchable.
+#   replicated       -- reproduced bit-for-bit, no fixed arm; not switchable.
 #   open             -- not a library defect.
-# B1/B31/B33 were `latent` candidates but are reachable replicated crash-parity via the
-# public API (direct calls / caller-supplied FPT); kept and reclassified `replicated`.
+# B1/B31/B33 are `replicated`: reachable via the public API (direct calls / caller-supplied FPT),
+# so treating them as dead would change public-API behaviour.
 B1 = "replicated"
 B2 = "dead"
 B3 = "output-affecting"
@@ -170,17 +167,20 @@ B8 = "replicated"
 B9 = "output-affecting"
 B10 = "replicated"
 B11 = "output-affecting"
-B12 = "dead"
+# B12: the `find` at T_Detection.m:120 is dead COMPUTATION (the bound is the midpoint to the
+# PREVIOUS R, so it is always empty), but the code executes and the fallback cascade shapes the
+# output on every beat -- not a deleted dead block. No fix arm (correcting the bound would invent a
+# computation, not repair one; same family as B32/B41/B48).
+B12 = "replicated"
 B13 = "inert"
 B14 = "dead"
 B15 = "output-affecting"
-# B16: PARITY proved it unreachable on the 218-corpus, but the full-corpus gate found it
-# fires on the clinical set (qtdb/sele0112 beat 1070). Reclassified dead -> output-affecting; kept.
+# B16: unreachable on the 218-corpus but fires on the clinical set (qtdb/sele0112 beat 1070), so
+# its col-6/7 clamp is switchable.
 B16 = "output-affecting"
-# B17: the retry loop (fixed arm retracted, so both modes run the xor branch) is dead on the
+# B17: the retry loop (fixed arm retracted, so both modes run the xor branch) is unreachable on the
 # 218-corpus but fires on the clinical set (qtdb/sele0112 beat 1070, where p == on(i) exactly and
-# the candidate is an extremum). Its overrunning P offset is what makes B16's clamp reachable
-# there. Not dead -- reclassified dead -> replicated; kept.
+# the candidate is an extremum). Its overrunning P offset is what makes B16's clamp reachable there.
 B17 = "replicated"
 B18 = "inert"
 B19 = "inert"
@@ -202,10 +202,10 @@ B34 = "replicated"
 B35 = "replicated"
 B36 = "replicated"
 B37 = "dead"
-# B38 was listed output-affecting, but there is NO fidelity switch in source: all three blanking
-# functions write `matlab_rows` unconditionally (remove_qrs_single.py:57/124/140). Its only
-# presentation is in remove_qrs_single, which has no caller in src/ and is oracle-invisible
-# ([coverage].remove_qrs_single_arithmetic). Nothing to keep switchable -> replicated.
+# B38: no fidelity switch in source -- all three blanking functions write `matlab_rows`
+# unconditionally (remove_qrs_single.py:57/124/140). Its only presentation is in remove_qrs_single,
+# which has no caller in src/ and is oracle-invisible ([coverage].remove_qrs_single_arithmetic), so
+# there is nothing to keep switchable.
 B38 = "replicated"
 B39 = "replicated"
 B40 = "replicated"
@@ -213,13 +213,13 @@ B41 = "replicated"
 B42 = "replicated"
 B43 = "replicated"
 # B44 is B13's second face (equal QRS onsets -> zerocrossings never assigned -> throw). It has
-# no toggle of its own; its only fix was B13's per-beat re-preallocation, removed with B13.
-# The matlab crash-parity is kept; 0 corpus leads. Reclassified output-affecting -> inert.
+# no toggle of its own; its only fix was B13's per-beat re-preallocation. Crash-parity only,
+# 0 corpus leads.
 B44 = "inert"
 B45 = "output-affecting"
 B46 = "output-affecting"
 B47 = "output-affecting"
 # B48 has NO fidelity toggle: _b48_phantom_rows() reproduces MATLAB's phantom-P behaviour
 # unconditionally (no fixed arm; "replicate, document, do not guess"). Removing it would change
-# output on a degenerate FPT, so it is kept -- reclassified inert -> replicated.
+# output on a degenerate FPT.
 B48 = "replicated"
