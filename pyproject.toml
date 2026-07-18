@@ -25,7 +25,11 @@ dependencies = ["numpy>=1.26", "scipy>=1.11", "pywavelets>=1.5"]
 examples = ["matplotlib>=3.8"]
 
 [project.urls]
-Homepage = "https://github.com/KIT-IBT/ECGdeli"
+Homepage = "https://github.com/xdandys/ecgdeli-py"
+Repository = "https://github.com/xdandys/ecgdeli-py"
+Issues = "https://github.com/xdandys/ecgdeli-py/issues"
+# The upstream MATLAB toolbox this is a port of -- the algorithms are KIT-IBT's.
+Upstream = "https://github.com/KIT-IBT/ECGdeli"
 
 [build-system]
 requires = ["hatchling"]
@@ -38,6 +42,16 @@ path = "src/ecgdeli/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/ecgdeli"]
+
+# Keep the sdist lean: ship source, docs and the test *code*, but not the heavy
+# binary fixtures. The regression goldens (~1 MB of .npz) and the bundled example
+# record (2.3 MB .mat) are regenerable (`make oracle`) / fetchable and belong in the
+# repo, not on PyPI. The wheel never carried them; this drops them from the sdist too.
+[tool.hatch.build.targets.sdist]
+exclude = [
+    "tests/goldens/",
+    "examples/data/",
+]
 
 [dependency-groups]
 dev = [

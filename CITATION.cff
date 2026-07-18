@@ -9,7 +9,7 @@ authors:
   - family-names: Strnad
     given-names: Daniel
 license: GPL-3.0-or-later
-repository-code: "https://github.com/KIT-IBT/ECGdeli"
+repository-code: "https://github.com/xdandys/ecgdeli-py"
 abstract: >-
   A faithful, numerically validated Python port of ECGdeli, the open-source
   ECG delineation toolbox for MATLAB by KIT-IBT. Bug-for-bug compatible with

@@ -76,7 +76,7 @@ goldens under `tests/goldens/` remain as fast per-stage regression fixtures.
 ## Quick start
 
 ```bash
-git clone <this-repo-url>
+git clone https://github.com/xdandys/ecgdeli-py
 cd ecgdeli-py
 uv sync
 

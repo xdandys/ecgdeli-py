@@ -86,9 +86,7 @@ def _parse_args() -> argparse.Namespace:
         default=_REPO_ROOT / "examples" / "annotated_ecg.png",
         help="path for the annotated-ECG PNG, figure 2 (default: examples/annotated_ecg.png)",
     )
-    p.add_argument(
-        "--show", action="store_true", help="also display all three figures in a window"
-    )
+    p.add_argument("--show", action="store_true", help="also display all three figures in a window")
     return p.parse_args()
 
 

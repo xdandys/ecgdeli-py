@@ -10,6 +10,9 @@
 # Not vendored -- fetch it separately; see the provenance commit in docs/DESIGN.md.
 /third_party/
 
+# Editor / agent local config -- never tracked, never shipped
+.claude/
+
 # Python
 .venv/
 __pycache__/
