@@ -88,21 +88,33 @@ _EPS = float(np.finfo(np.float64).eps)
 # --------------------------------------------------------------------------------------
 
 
+def _f64(x: Any) -> F64:
+    """Coerce an untyped/loosely-typed array-like to float64. The typed boundary."""
+    return np.asarray(x, dtype=np.float64)
+
+
+def _intp(x: Any) -> Idx:
+    """Coerce an untyped array-like (an index array) to intp."""
+    return np.asarray(x, dtype=np.intp)
+
+
+def _scalar_or_array(out: F64) -> Any:
+    """MATLAB collapses a 0-D reduction to a scalar; mirror it."""
+    return float(out) if out.ndim == 0 else out
+
+
 def _vec(x: npt.ArrayLike) -> F64:
     """MATLAB column-vector semantics: a flat, contiguous float64 vector."""
     return np.ascontiguousarray(np.asarray(x, dtype=np.float64).ravel())
 
 
 def _sp_filtfilt(b: F64, a: F64, x: F64, padlen: int) -> F64:
-    out: Any = scipy.signal.filtfilt(b, a, x, padtype="odd", padlen=padlen)
-    return np.asarray(out, dtype=np.float64)
+    return _f64(scipy.signal.filtfilt(b, a, x, padtype="odd", padlen=padlen))
 
 
 def _sp_cheby1(order: int, ripple_db: float, wn: float) -> tuple[F64, F64]:
-    b: Any
-    a: Any
     b, a = scipy.signal.cheby1(order, ripple_db, wn)
-    return np.asarray(b, dtype=np.float64), np.asarray(a, dtype=np.float64)
+    return _f64(b), _f64(a)
 
 
 def _sp_plateau_left_edges(x: F64) -> Idx:
@@ -111,24 +123,16 @@ def _sp_plateau_left_edges(x: F64) -> Idx:
     ``plateau_size=1`` filters nothing; it just makes SciPy return ``left_edges``, which
     is MATLAB's answer.
     """
-    props: Any
     _, props = scipy.signal.find_peaks(x, plateau_size=1)
-    return np.asarray(props["left_edges"], dtype=np.intp)
+    return _intp(props["left_edges"])
 
 
 def _sp_peak_prominences(x: F64, peaks: Idx) -> tuple[F64, Idx, Idx]:
     """``scipy.signal.peak_prominences``; ``wlen`` left at default (whole signal), matching
     MATLAB ``findpeaks`` which searches to the nearest higher peak or signal end unwindowed.
     """
-    prom: Any
-    lb: Any
-    rb: Any
     prom, lb, rb = scipy.signal.peak_prominences(x, peaks)
-    return (
-        np.asarray(prom, dtype=np.float64),
-        np.asarray(lb, dtype=np.intp),
-        np.asarray(rb, dtype=np.intp),
-    )
+    return _f64(prom), _intp(lb), _intp(rb)
 
 
 def _sp_peak_widths(x: F64, peaks: Idx, prom_data: tuple[F64, Idx, Idx]) -> F64:
@@ -137,8 +141,8 @@ def _sp_peak_widths(x: F64, peaks: Idx, prom_data: tuple[F64, Idx, Idx]) -> F64:
     Explicit ``prominence_data`` bounds the crossing search by the same bases the prominence
     used, so the width never drifts from a silent prominence recompute.
     """
-    out: Any = scipy.signal.peak_widths(x, peaks, rel_height=0.5, prominence_data=prom_data)
-    return np.asarray(out[0], dtype=np.float64)
+    out = scipy.signal.peak_widths(x, peaks, rel_height=0.5, prominence_data=prom_data)
+    return _f64(out[0])
 
 
 def _select_by_distance(pos: F64, height: F64, distance: float) -> npt.NDArray[np.bool_]:
@@ -160,8 +164,8 @@ def _select_by_distance(pos: F64, height: F64, distance: float) -> npt.NDArray[n
 
 
 def _sp_pchip(xi: F64, yi: F64, xq: F64) -> F64:
-    interp: Any = scipy.interpolate.PchipInterpolator(xi, yi, extrapolate=True)
-    return np.asarray(interp(xq), dtype=np.float64)
+    interp = scipy.interpolate.PchipInterpolator(xi, yi, extrapolate=True)
+    return _f64(interp(xq))
 
 
 def _pywt_swt(x: F64, level: int, filters: tuple[F64, F64] | str) -> list[Any]:
@@ -206,7 +210,7 @@ def mround(x: npt.ArrayLike) -> Any:
     truncated = np.trunc(v)
     ties = np.abs(v - truncated) == 0.5
     out: F64 = np.where(ties, truncated + np.copysign(1.0, v), np.round(v))
-    return float(out) if out.ndim == 0 else out
+    return _scalar_or_array(out)
 
 
 def mlinspace(start: float, stop: float, num: float) -> F64:
@@ -263,10 +267,8 @@ def mquantile(x: npt.ArrayLike, p: npt.ArrayLike) -> Any:
     v = _vec(x)
     v = v[~np.isnan(v)]
     if v.size == 0:
-        empty: F64 = np.full(probs.shape, np.nan, dtype=np.float64)
-        return float(empty) if empty.ndim == 0 else empty
-    out: F64 = np.asarray(np.quantile(v, probs, method="hazen"), dtype=np.float64)
-    return float(out) if out.ndim == 0 else out
+        return _scalar_or_array(np.full(probs.shape, np.nan, dtype=np.float64))
+    return _scalar_or_array(_f64(np.quantile(v, probs, method="hazen")))
 
 
 def _first_nonsingleton(v: F64) -> int:
@@ -294,10 +296,8 @@ def mvar(x: npt.ArrayLike, axis: int | None = None) -> Any:
         return 0.0
     ax = _first_nonsingleton(v) if axis is None else axis
     if v.shape[ax] <= 1:
-        zeros: F64 = np.zeros(np.delete(v.shape, ax), dtype=np.float64)
-        return float(zeros) if zeros.ndim == 0 else zeros
-    out: F64 = np.asarray(np.var(v, axis=ax, ddof=1), dtype=np.float64)
-    return float(out) if out.ndim == 0 else out
+        return _scalar_or_array(np.zeros(np.delete(v.shape, ax), dtype=np.float64))
+    return _scalar_or_array(_f64(np.var(v, axis=ax, ddof=1)))
 
 
 @overload
