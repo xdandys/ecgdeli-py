@@ -16,15 +16,15 @@ rhythm lead. The MATLAB original instead plots lead index 2 (lead III) while nam
 ``FPT_LeadI``; that mislabelling is defect **B28**, and ``--lead 2`` reproduces it exactly.
 ``--signal`` accepts any ``.npz`` / ``.mat`` record, e.g. a cardiologist-delineated LUDB one::
 
-    # the clean default (bundled record, lead II)
-    uv run --extra examples python examples/annotate_example_ecg.py --out figures/
+    # the clean default: writes examples/annotated_ecg.png (bundled record, lead II)
+    uv run --extra examples python examples/annotate_example_ecg.py
 
     # reproduce Annotate_ExampleECG.m's figure exactly (lead III, B28)
-    uv run --extra examples python examples/annotate_example_ecg.py --lead 2 --out figures/
+    uv run --extra examples python examples/annotate_example_ecg.py --lead 2
 
     # a different, cardiologist-delineated record from the committed oracle corpus
     uv run --extra examples python examples/annotate_example_ecg.py \\
-        --signal tests/goldens/oracle/ludb__data_1/matlab.npz --out figures/
+        --signal tests/goldens/oracle/ludb__data_1/matlab.npz
 """
 
 from __future__ import annotations
@@ -49,11 +49,12 @@ _DEFAULT_SIGNAL = _REPO_ROOT / "examples" / "data" / "s0273lre_signal.mat"
 # the labels would be off.
 _LEAD_NAMES = ("I", "II", "III", "aVR", "aVL", "aVF", "V1", "V2", "V3", "V4", "V5", "V6")
 
-# The three fiducial groups the example scatters, with the MATLAB colours (green/red/blue).
+# The three fiducial groups figure 2 draws, as (label, colour, (on, peak, off)) with the MATLAB
+# colours (green/red/blue). The peak is drawn as a dot; the on/off pair as dashed vlines.
 _GROUPS = (
-    ("P wave", "tab:green", (Wave.P_ON, Wave.P_PEAK, Wave.P_OFF)),
-    ("QRS complex", "tab:red", (Wave.QRS_ON, Wave.R_PEAK, Wave.QRS_OFF)),
-    ("T wave", "tab:blue", (Wave.T_ON, Wave.T_PEAK, Wave.T_OFF)),
+    ("P", "tab:green", (Wave.P_ON, Wave.P_PEAK, Wave.P_OFF)),
+    ("QRS", "tab:red", (Wave.QRS_ON, Wave.R_PEAK, Wave.QRS_OFF)),
+    ("T", "tab:blue", (Wave.T_ON, Wave.T_PEAK, Wave.T_OFF)),
 )
 
 _LEAD_II = 1
@@ -80,7 +81,13 @@ def _parse_args() -> argparse.Namespace:
         "--samples", type=int, default=None, help="use only the first N samples (default: all)"
     )
     p.add_argument(
-        "--out", type=Path, default=None, help="directory to save PNGs into (default: show)"
+        "--out",
+        type=Path,
+        default=_REPO_ROOT / "examples" / "annotated_ecg.png",
+        help="path for the annotated-ECG PNG, figure 2 (default: examples/annotated_ecg.png)",
+    )
+    p.add_argument(
+        "--show", action="store_true", help="also display all three figures in a window"
     )
     return p.parse_args()
 
@@ -98,16 +105,25 @@ def _lead_label(lead: int) -> str:
     return f"lead index {lead}{name}"
 
 
-def _fiducial_scatter(ax, lead: ecgdeli.FPT, signal: np.ndarray) -> None:  # type: ignore[no-untyped-def]
-    """Scatter P/QRS/T fiducials onto ``signal``, indexing it directly with 0-based positions."""
-    for label, colour, waves in _GROUPS:
-        cols = [int(w) for w in waves]
-        positions = lead.positions[:, cols]  # (n_beats, 3), MISSING where absent
-        # Detected, and within this signal: the last beat's T offset routinely runs a few
-        # samples past the end of a record (see FPT.amplitudes), so guard before indexing.
-        keep = lead.valid[:, cols] & (positions < signal.size)
-        idx = positions[keep]  # 1-D, real 0-based sample indices -- index directly, no shift
-        ax.scatter(idx, signal[idx], s=30, c=colour, label=label, zorder=3)
+def _positions(lead: ecgdeli.FPT, wave: Wave, stop: int) -> np.ndarray:
+    """Valid 0-based sample positions of ``wave`` that fall within the first ``stop`` samples."""
+    col = int(wave)
+    pos = lead.positions[:, col]  # (n_beats,), MISSING where the wave is absent
+    return pos[lead.valid[:, col] & (pos < stop)]
+
+
+def _draw_fiducials(  # type: ignore[no-untyped-def]
+    ax, lead: ecgdeli.FPT, signal: np.ndarray, fs: float, stop: int
+) -> None:
+    """Overlay P/QRS/T fiducials on ``signal``, ecg-kit style: the peak as a coloured dot, the
+    on/off pair as dashed vlines in the same hue. Positions index ``signal`` directly (0-based
+    facade, no +1/-1), scaled to seconds for the time axis."""
+    for label, colour, (on, peak, off) in _GROUPS:
+        pk = _positions(lead, peak, stop)
+        ax.plot(pk / fs, signal[pk], "o", color=colour, ms=6, label=f"{label} peak", zorder=3)
+        for boundary in (on, off):
+            for m in _positions(lead, boundary, stop):
+                ax.axvline(m / fs, color=colour, ls="--", lw=1.0, alpha=0.8, zorder=2)
 
 
 def main() -> int:
@@ -121,8 +137,8 @@ def main() -> int:
             file=sys.stderr,
         )
         return 1
-    if args.out is not None:
-        matplotlib.use("Agg")  # headless: render straight to files
+    if not args.show:
+        matplotlib.use("Agg")  # headless: render figure 2 straight to a file
     import matplotlib.pyplot as plt
 
     if not args.signal.exists():
@@ -164,17 +180,21 @@ def main() -> int:
     ann = ecgdeli.annotate(filtered, fs)
     print(ann)
 
-    # --- Figure 2: one lead with its P/QRS/T fiducials -------------------------------------
-    fig2, ax = plt.subplots(figsize=(14, 4))
-    ax.plot(filtered[:, args.lead], lw=0.9, c="0.4", label="ECG signal", zorder=1)
-    _fiducial_scatter(ax, ann.leads[args.lead], filtered[:, args.lead])
-    # Zoom to the first few seconds so the fiducials stay legible on a long record; all beats
-    # are still annotated (and all of them feed figure 3).
-    ax.set_xlim(0, min(int(6 * fs), filtered.shape[0]))
-    ax.set_title(f"Annotated ECG ({_lead_label(args.lead)})")
-    ax.set_xlabel("samples")
-    ax.set_ylabel("voltage in mV")
-    ax.legend(loc="upper right")
+    # --- Figure 2: one lead with its P/QRS/T fiducials, ecg-kit style ----------------------
+    # A gray ECG trace over a time axis, peaks as coloured dots, on/off boundaries as dashed
+    # vertical lines in the same hue. Zoom to the first few seconds so the marks stay legible
+    # on a long record; every beat is still annotated (and all of them feed figure 3).
+    stop = min(int(6 * fs), filtered.shape[0])
+    lead_sig = filtered[:, args.lead]
+    t = np.arange(stop) / fs
+    fig2, ax = plt.subplots(figsize=(12, 4))
+    label = f"ECG ({_lead_label(args.lead)})"
+    ax.plot(t, lead_sig[:stop], color="0.3", lw=0.8, label=label, zorder=1)
+    _draw_fiducials(ax, ann.leads[args.lead], lead_sig, fs, stop)
+    ax.set_title("ECGdeli delineation — peaks (dots) and on/off boundaries (dashed)")
+    ax.set_xlabel("time (s)")
+    ax.set_ylabel("amplitude (mV)")
+    ax.legend(loc="upper right", ncol=2, fontsize=8)
     fig2.tight_layout()
 
     # --- Figure 3: R-peak amplitude across beats, leads II and V1 --------------------------
@@ -202,14 +222,12 @@ def main() -> int:
         print(f"  {_lead_label(lead):18s}: {PShape(dominant).name}")
 
     # --- Output ----------------------------------------------------------------------------
-    figures = {"cascade": fig1, "annotated": fig2, "r_amplitude": fig3}
-    if args.out is not None:
-        args.out.mkdir(parents=True, exist_ok=True)
-        for name, fig in figures.items():
-            path = args.out / f"{name}.png"
-            fig.savefig(path, dpi=120)
-            print(f"wrote {path}")
-    else:
+    # Only figure 2 (the annotated ECG) is written to a PNG, like ecg-kit-py's example. The
+    # cascade and R-amplitude figures are still drawn, but shown only with --show.
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    fig2.savefig(args.out, dpi=120)
+    print(f"wrote {args.out}")
+    if args.show:
         plt.show()
     return 0
 
