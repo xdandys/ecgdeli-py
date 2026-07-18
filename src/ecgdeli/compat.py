@@ -329,13 +329,10 @@ def mnanmean(x: npt.ArrayLike) -> float:
 def mmean_rows(a: npt.ArrayLike) -> F64:
     """MATLAB ``mean(M)`` on a 2-D matrix: reduce along the **first non-singleton** dimension.
 
-    ``M.mean(axis=0)`` is right for a ``(k>1, n)`` matrix but wrong for a ``(1, n)`` one --
-    MATLAB collapses that to a scalar (its first non-singleton dimension is the second). A
-    downstream index then throws in MATLAB where an ``axis=0`` port would silently continue.
-    An empty ``(0, n)`` matrix gives a ``(1, n)`` NaN row.
-
-    Returns a ``(1, n)`` row, a ``(1, 1)`` scalar, or a ``(1, n)`` NaN row accordingly, so the
-    caller trips exactly where MATLAB trips.
+    Not ``M.mean(axis=0)``: a ``(1, n)`` matrix collapses to a ``(1, 1)`` scalar (its first
+    non-singleton dim is the second), so a downstream index trips exactly where MATLAB's does
+    instead of silently continuing. Returns a ``(1, n)`` row for ``(k>1, n)``, a ``(1, 1)``
+    scalar for ``(1, n)``, and a ``(1, n)`` NaN row (silently) for an empty ``(0, n)``.
     """
     matrix = np.asarray(a, dtype=np.float64)
     if matrix.ndim != 2:
@@ -391,22 +388,16 @@ def mmedian(x: npt.ArrayLike, axis: int | None = None) -> Any:
 def mhist(v: npt.ArrayLike, n: int) -> tuple[Idx, F64]:
     """Legacy MATLAB ``hist(v, n)`` -> ``(counts, centers)``. Returns bin **centers**.
 
-    Three things NumPy gets wrong.
+    Three quirks, each load-bearing:
 
-    **Right-closed bins.** MATLAB's bins are ``(a, b]``, so a value exactly on an edge falls
-    into the **lower** bin; ``np.histogram`` is left-closed ``[a, b)`` and sends it to the
-    upper one. On quantised ADC samples this happens constantly. Searching the un-nudged edges
-    with ``side="left"`` matches MATLAB's ``histc`` against edges nudged up by one ULP.
-
-    **Edges first, centres derived from them.** ``hist.m`` computes
-    ``xx = miny + binwidth*(0:nbins)`` then ``x = xx(1:end-1) + binwidth/2``. Building centres
-    first and recovering edges as ``centers[:-1] + width/2`` is algebraically identical but
-    differs by one ULP -- which decides the bin for quantised samples sitting on an edge, and
-    can shift the modal bin ``isoline_correction`` uses as its offset.
-
-    **Constant input.** A dead lead makes ``max == min`` (zero width); ``hist.m`` widens the
-    range so the constant lands on a bin *centre*, giving a mode of the constant rather than
-    NaN.
+    * **Right-closed bins** ``(a, b]``: a value on an edge falls into the **lower** bin, where
+      ``np.histogram`` (left-closed) sends it up -- and on quantised ADC samples that happens
+      constantly. Matched by searching the un-nudged edges with ``side="left"``.
+    * **Edges first, centres derived from them** (``hist.m``'s order). Doing it the other way
+      differs by one ULP, which decides the bin for on-edge samples and can shift the modal bin
+      ``isoline_correction`` uses. See ``test_mhist_builds_the_edges_first``.
+    * **Constant input**: a dead lead makes ``max == min``; the range is widened so the constant
+      lands on a bin *centre*, giving a mode of the constant rather than NaN.
     """
     y = _vec(v)
     lo = float(y.min())
@@ -496,19 +487,15 @@ def mfindpeaks_opts(
 ) -> tuple[F64, Idx, F64, F64]:
     """MATLAB ``findpeaks(x, loc, 'MinPeakProminence', p, ...)`` -> ``(pks, locs, widths, proms)``.
 
-    ``loc`` is the X-location vector positions are returned in; callers pass a 1-based
-    contiguous sample-index range, so ``locs`` come back in those coordinates, not as 0-based
-    offsets. Pipeline order mirrors MATLAB exactly, because scipy's does not:
+    ``locs`` come back in ``loc``'s coordinates (callers pass a 1-based contiguous range), not as
+    0-based offsets. The fidelity risk is the pipeline **order** -- it mirrors MATLAB's, not
+    scipy's -- with ``width``/``prom`` riding along with their peak through steps 4-5:
 
     1. local maxima -- reuse :func:`_sp_plateau_left_edges` (plateau -> first, endpoints never);
     2. prominence, then the ``MinPeakProminence`` cut;
     3. half-prominence width on the *survivors*;
-    4. ``MinPeakDistance`` (greedy, tallest-first) -- run **after** the prominence cut;
+    4. ``MinPeakDistance`` (greedy, tallest-first, in ``loc`` units) **after** the prominence cut;
     5. ``SortStr`` -- by peak height for ``ascend``/``descend``, by location for ``none``.
-
-    ``width``/``prom`` ride along with their peak through steps 4-5. The fidelity risk is the
-    ordering, not scipy's kernels. ``MinPeakDistance`` is in ``loc`` units, so the distance cut
-    keys on ``pos = loc[peaks]``, not on raw sample offsets.
     """
     v = _vec(x)
     locv = np.asarray(loc, dtype=np.float64).ravel()
@@ -600,14 +587,12 @@ def mdecimate(x: npt.ArrayLike, r: int) -> F64:
     Two traps. ``r == 1`` is an exact **passthrough** -- MATLAB does not filter, while
     ``scipy.signal.decimate(x, 1)`` runs the anti-alias filter and corrupts the signal.
 
-    For ``r > 1`` the kept samples do **not** start at index 0; ``decimate.m`` computes a
-    1-based start offset that depends on the signal **length**::
+    For ``r > 1`` the kept samples do **not** start at index 0; the 1-based start offset depends
+    on the signal **length**, so a naive ``y[::r]`` is wrong wherever ``nbeg != 1``::
 
         nbeg = r - (r * ceil(nd / r) - nd)
 
-    For ``nd = 1000, r = 2`` that is 2 (0-based offset 1), so a naive ``y[::r]`` shifts every
-    sample by one. For some ``(nd, r)`` pairs ``nbeg`` is 1 and the naive slice is right, so
-    the bug hides.
+    See ``test_mdecimate_phase_offset`` (it sweeps every residue of ``nd mod r``).
     """
     v = _vec(x)
     if r == 1:
@@ -642,19 +627,12 @@ def mswt(
 ) -> tuple[F64, F64]:
     """MATLAB ``swt(x, level, ...)`` -> ``(swa, swd)``, each ``(level, N)``, **finest-first**.
 
-    PyWavelets returns levels **coarsest-first**, so MATLAB's ``swd(k, :)`` is
-    ``coeffs[level - k][1]``; reversed here so no caller has to.
-
-    Serves all three of ECGdeli's flavours through one path::
-
-        mswt(x, 4, "haar")
-        mswt(x, 5, "rbio3.3")
-        mswt(x, 4, (h, g))       # raw, *unnormalized* bank: h = [1/8, 3/8, 3/8, 1/8],
-                                 #   g = [0, -2, 2, 0]
-
-    The third is MATLAB's four-argument ``swt(X, N, Lo_D, Hi_D)`` form, mapping onto
-    ``pywt.Wavelet(filter_bank=...)`` un-reversed and un-normalized. The bidirectional
-    (time-reversed) second pass stays in the callers -- it is algorithm, not compatibility.
+    PyWavelets returns levels **coarsest-first**, so they are reversed here (MATLAB's ``swd(k,:)``
+    is ``coeffs[level - k][1]``) -- no caller has to. One path serves all three ECGdeli flavours:
+    ``"haar"``, ``"rbio3.3"``, and a raw ``(h, g)`` bank -- MATLAB's four-argument
+    ``swt(X, N, Lo_D, Hi_D)`` form, *unnormalized*, mapping onto ``pywt.Wavelet(filter_bank=...)``
+    un-reversed. The bidirectional (time-reversed) second pass stays in the callers -- algorithm,
+    not compatibility.
     """
     v = _vec(x)
     stride = 1 << level
