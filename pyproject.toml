@@ -51,6 +51,9 @@ packages = ["src/ecgdeli"]
 exclude = [
     "tests/goldens/",
     "examples/data/",
+    # The lockfile is a dev artifact (567 KB) -- it dominated the 1.0.0 sdist and
+    # has no business in a source distribution. Devs get it from the repo.
+    "uv.lock",
 ]
 
 [dependency-groups]
